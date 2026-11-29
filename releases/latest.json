@@ -1,13 +1,13 @@
 {
-  "version": "0.2.19",
-  "notes": "增加：\n- 群聊左侧新增「本群会话」列表：群房间置顶一行，下面每位成员一行（头像、名字、最后一条消息、时间），点成员直接进他的一对一会话\n- 发给全体成员的广播，气泡上方现在标 @所有人\n\n优化：\n- 无\n\n删除：\n- 无",
-  "pubDate": "2026-11-29T15:17:00Z",
+  "version": "0.2.20",
+  "notes": "增加：\n- 群聊真并行：群里多个成员同时在线、同时回，不再一个一个串行排队（每个成员一个后台 WebView，各自独立的 Cookie 空间）\n\n优化：\n- 群聊派发状态改成并行显示：每位成员“正在打开/投递中/回复中”各自的状态，不再显示“第 N/M 位”；并行成员默认上限 5 个，超了自动排队\n\n删除：\n- 无",
+  "pubDate": "2026-11-30T01:05:00Z",
   "platforms": {
     "android": {
       "url": "https://raw.githubusercontent.com/shuting52/multi-agent-account-manager/main/releases/account-manager-android-latest.apk",
-      "sha256": "d8e5141962a7a5ef19c26388d06d724d156f1da4fb3a9250b0748baba1ee464c",
-      "filename": "account-manager-android-0.2.19.apk",
-      "size": 38944933
+      "sha256": "8fcf2ac1a8eb87b3c6576c7b21ce2182c4609257a3ebf4a27c4ff762bc91e2a9",
+      "filename": "account-manager-android-0.2.20.apk",
+      "size": 39927973
     }
   }
 }
