@@ -54,6 +54,9 @@ pub struct InstallUpdateRequest {
   pub download_url: String,
   pub sha256: Option<String>,
   pub filename: Option<String>,
+  // 0.2.21：清单里的 size，透传给移动端做第二关（大小对清单）。
+  #[serde(default)]
+  pub size: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -733,6 +736,7 @@ pub async fn download_and_install_update(
       app,
       validated_url.as_str(),
       sha.as_deref(),
+      req.size,
       &filename,
       &user_agent,
     )

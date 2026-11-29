@@ -1253,6 +1253,7 @@ async function runDownloadAndInstall(): Promise<void> {
         downloadUrl: res.downloadUrl,
         sha256: res.sha256,
         filename: res.filename,
+        size: res.size,
       },
     });
     updateState.outcomeStatus = outcome.status;

@@ -510,6 +510,7 @@ pub async fn download_and_install_apk(
   app: &AppHandle,
   url: &str,
   sha256: Option<&str>,
+  expected_size: Option<u64>,
   filename: &str,
   user_agent: &str,
 ) -> Result<AndroidInstallApkResponse, String> {
@@ -521,6 +522,7 @@ pub async fn download_and_install_apk(
       serde_json::json!({
         "url": url,
         "sha256": sha256,
+        "expectedSize": expected_size,
         "filename": filename,
         "userAgent": user_agent,
       }),

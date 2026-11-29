@@ -7,6 +7,7 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -125,6 +126,8 @@ class HttpRequestArgs {
 class DownloadApkArgs {
     var url: String = ""
     var sha256: String? = null
+    // 0.2.21：清单里的 size（latest.json platforms.android.size），下载完对大小。
+    var expectedSize: Long? = null
     var filename: String = ""
     var userAgent: String = ""
 }
@@ -674,6 +677,18 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                         percent = 100,
                         message = "正在校验安装包完整性...",
                     )
+                    // 0.2.21 第一关（下载状态）：服务器给了总大小，下到的字节对不上
+                    // 就是中途断了——删掉残包再报错，别拿半截文件去撞安装器。
+                    if (totalBytes != null && downloaded != totalBytes) {
+                        partFile.delete()
+                        throw IllegalStateException("下载的安装包不完整（已下载 $downloaded / $totalBytes 字节），请重试")
+                    }
+                    // 0.2.21 第二关（大小对清单）：清单里的 size 是权威值，对不上同样是残包。
+                    val expectedSize = args.expectedSize?.takeIf { it > 0L }
+                    if (expectedSize != null && downloaded != expectedSize) {
+                        partFile.delete()
+                        throw IllegalStateException("安装包大小与更新清单不一致（已下载 $downloaded / 清单 $expectedSize 字节），请重试")
+                    }
                     val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
                     if (expectedSha != null && actualSha != expectedSha) {
                         partFile.delete()
@@ -702,6 +717,10 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                     lastDownloadedPath = targetFile.absolutePath
                 }
 
+                // 0.2.21 第三关（预解析）：SHA 对得上也拦不住坏包——0.2.19 的 -124
+                // 就是清单里的 SHA 本身就是坏包自己的。先让系统包管理器解析一遍，
+                // 解析不出或包名不符就删掉再报错，绝不递给安装器。
+                verifyApkParses(targetFile)
                 launchInstallIntentForApk(targetFile, invoke)
             } catch (t: Throwable) {
                 if (partFile.exists()) {
@@ -713,6 +732,40 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
             } finally {
                 conn?.disconnect()
             }
+        }
+    }
+
+    /**
+     * 0.2.21：安装前预解析（借鉴 boli verifyDownload 第三关）。
+     * 用系统包管理器解析 APK：resources.arsc 被压成 DEFLATED 这类 Android 11+
+     * 拒绝的包（-124）在这里就会解析失败；包名不是本应用也算不过。
+     * 不过就删掉文件再抛错，绝不递给安装器。
+     */
+    private fun verifyApkParses(apkFile: File) {
+        val pkgInfo = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                activity.packageManager.getPackageArchiveInfo(
+                    apkFile.absolutePath,
+                    PackageManager.PackageInfoFlags.of(0),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                activity.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        if (pkgInfo == null) {
+            runCatching { apkFile.delete() }
+            lastDownloadedUrl = null
+            lastDownloadedPath = null
+            throw IllegalStateException("安装包解析失败（文件已损坏或打包有问题），已删除，请重试")
+        }
+        if (pkgInfo.packageName != activity.packageName) {
+            runCatching { apkFile.delete() }
+            lastDownloadedUrl = null
+            lastDownloadedPath = null
+            throw IllegalStateException("安装包与当前应用不匹配，已删除")
         }
     }
 
