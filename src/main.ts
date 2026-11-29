@@ -3142,8 +3142,8 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
     `;
   }
 
-  // 0.2.11：群窗口排队状态——从最新一轮用户消息往后数它的回复占位，
-  // queued/sending/streaming 任一还在就是派发中。纯前端计算，不改快照结构。
+  // 0.2.20：群窗口并行派发状态——每位未完成的成员各显示自己的状态，
+  // 不再是“第 N/M 位”排队行。纯前端计算，不改快照结构。
   const latestUserMsg = [...activeGroup.messages].reverse().find((m) => m.role === "user");
   const roundReplies = latestUserMsg
     ? activeGroup.messages.filter(
@@ -3154,15 +3154,17 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
     (m) => m.status === "queued" || m.status === "sending" || m.status === "streaming"
   );
   const doneCount = roundReplies.filter((m) => m.status === "done").length;
-  const currentReply =
-    pendingReplies.find((m) => m.status === "sending" || m.status === "streaming") ?? pendingReplies[0];
   const dispatchStatusHtml =
-    pendingReplies.length > 0 && currentReply
+    pendingReplies.length > 0
       ? (() => {
-          const pos = roundReplies.indexOf(currentReply) + 1;
-          const name = resolveGroupMessageSenderName(state, currentReply);
-          const verb = currentReply.status === "queued" ? "正在打开" : "正在发给";
-          return `<div class="group-dispatch-status"><span class="group-dispatch-dot"></span>${escapeHtml(verb)} ${escapeHtml(name)}（第 ${pos}/${roundReplies.length} 位）· 已完成 ${doneCount} 位</div>`;
+          const parts = pendingReplies.map((m) => {
+            const name = resolveGroupMessageSenderName(state, m);
+            const verb =
+              m.status === "queued" ? "正在打开" : m.status === "sending" ? "投递中" : "回复中";
+            return `${escapeHtml(name)} ${verb}`;
+          });
+          const donePart = doneCount > 0 ? ` · 已完成 ${doneCount} 位` : "";
+          return `<div class="group-dispatch-status"><span class="group-dispatch-dot"></span>${parts.join(" · ")}${donePart}</div>`;
         })()
       : "";
 

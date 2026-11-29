@@ -135,6 +135,19 @@ class EvaluateJavascriptArgs {
     var script: String = ""
 }
 
+// 0.2.20：群聊并行池——某成员后台页的打开参数（只取用到的字段）。
+@InvokeArg
+class OpenGroupSessionArgs {
+    var providerId: String = ""
+    var providerName: String = ""
+    var uuid: String = ""
+    var entryUrl: String = ""
+    var allowedHosts: Array<String> = emptyArray()
+    var timezoneInitScript: String? = null
+    var switchSeq: Long = 0L
+    var viewInstanceId: Long = 0L
+}
+
 @TauriPlugin
 class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
     @Volatile
@@ -1003,6 +1016,94 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                 }
                 if (!dispatched) {
                     settleError("账号页面 WebView 不可用，请先打开该账号")
+                }
+            } catch (t: Throwable) {
+                settleError(t.message ?: "执行 JS 异常")
+            }
+        }
+    }
+
+    // 0.2.20：群聊并行池——在池子里打开（或复用）某成员的后台页。
+    // 不经过前台单槽，不起 Activity、不抢前台。返回 reused 表示是否复用已有页。
+    @Command
+    fun openGroupMemberSession(invoke: Invoke) {
+        val args = invoke.parseArgs(OpenGroupSessionArgs::class.java)
+        activity.runOnUiThread {
+            try {
+                if (!GroupWebViewPool.isSupported()) {
+                    invoke.reject("设备系统 WebView 不支持 MULTI_PROFILE")
+                    return@runOnUiThread
+                }
+                val spec = AndroidAccountSessionSpec(
+                    providerId = args.providerId,
+                    providerName = args.providerName,
+                    uuid = args.uuid,
+                    alias = "",
+                    autoAlias = false,
+                    entryUrl = args.entryUrl,
+                    allowedHosts = args.allowedHosts.toList(),
+                    timezoneInitScript = args.timezoneInitScript,
+                    switchSeq = args.switchSeq,
+                    viewInstanceId = args.viewInstanceId,
+                    isColdStart = false,
+                    background = true,
+                )
+                val reused = GroupWebViewPool.acquire(activity, spec)
+                if (reused == null) {
+                    invoke.reject("打开群聊成员后台页面失败")
+                    return@runOnUiThread
+                }
+                val ret = JSObject().apply { put("reused", reused) }
+                invoke.resolve(ret)
+            } catch (t: Throwable) {
+                invoke.reject(t.message ?: "打开群聊成员后台页面失败")
+            }
+        }
+    }
+
+    // 0.2.20：群聊并行池——在某成员的后台页上执行 JS。与 evaluateJavascript
+    // 同款 30 秒超时；目标是池子里的成员 WebView，不走前台单槽。
+    @Command
+    fun evaluateGroupJavascript(invoke: Invoke) {
+        val args = invoke.parseArgs(EvaluateJavascriptArgs::class.java)
+        activity.runOnUiThread {
+            val settled = AtomicBoolean(false)
+            val timeoutHandler = Handler(Looper.getMainLooper())
+            val timeoutRunnable = Runnable {
+                if (settled.compareAndSet(false, true)) {
+                    invoke.reject("执行 JS 超时（30 秒），页面可能未响应")
+                }
+            }
+            timeoutHandler.postDelayed(timeoutRunnable, 30_000L)
+
+            fun settleSuccess(raw: String) {
+                if (!settled.compareAndSet(false, true)) return
+                timeoutHandler.removeCallbacks(timeoutRunnable)
+                invoke.resolveObject(raw)
+            }
+
+            fun settleError(message: String) {
+                if (!settled.compareAndSet(false, true)) return
+                timeoutHandler.removeCallbacks(timeoutRunnable)
+                invoke.reject(message)
+            }
+
+            try {
+                val dispatched = GroupWebViewPool.evaluate(args.uuid, args.script) { raw ->
+                    activity.runOnUiThread {
+                        try {
+                            if (raw == null) {
+                                settleError("JS 执行未返回结果（脚本错误或页面已销毁）")
+                                return@runOnUiThread
+                            }
+                            settleSuccess(raw)
+                        } catch (t: Throwable) {
+                            settleError(t.message ?: "执行 JS 回调异常")
+                        }
+                    }
+                }
+                if (!dispatched) {
+                    settleError("该成员的后台页面不可用，请重试")
                 }
             } catch (t: Throwable) {
                 settleError(t.message ?: "执行 JS 异常")

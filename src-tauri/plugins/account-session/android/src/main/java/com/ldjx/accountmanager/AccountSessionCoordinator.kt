@@ -195,6 +195,47 @@ object AccountSessionCoordinator {
         ch.send(obj)
     }
 
+    // 0.2.20：群聊并行池的就绪信号。池子页不属于前台单槽，不做 isCurrent
+    // 校验——池子自己保证事件属于存活的池子条目。
+    fun emitPoolPageLoadFinished(
+        providerId: String,
+        uuid: String,
+        switchSeq: Long,
+        viewInstanceId: Long,
+        url: String,
+    ) {
+        val ch = synchronized(lock) { eventChannel } ?: return
+        val obj = JSObject().apply {
+            put("kind", "poolPageLoadFinished")
+            put("providerId", providerId)
+            put("uuid", uuid)
+            put("switchSeq", switchSeq)
+            put("viewInstanceId", viewInstanceId)
+            put("url", url)
+        }
+        ch.send(obj)
+    }
+
+    // 0.2.20：群聊并行池的加载失败信号，Rust 侧收到后立即结束等就绪轮询。
+    fun emitPoolPageFailed(
+        providerId: String,
+        uuid: String,
+        switchSeq: Long,
+        viewInstanceId: Long,
+        reason: String,
+    ) {
+        val ch = synchronized(lock) { eventChannel } ?: return
+        val obj = JSObject().apply {
+            put("kind", "poolPageFailed")
+            put("providerId", providerId)
+            put("uuid", uuid)
+            put("switchSeq", switchSeq)
+            put("viewInstanceId", viewInstanceId)
+            put("reason", reason)
+        }
+        ch.send(obj)
+    }
+
     fun emitIdentityDetected(
         spec: AndroidAccountSessionSpec,
         identity: String,

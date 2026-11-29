@@ -45,6 +45,10 @@ const LEFT_PANE_WIDTH: f64 = 380.0;
 const MAX_WARM_DESKTOP_VIEWS: usize = 10;
 #[cfg(desktop)]
 const GROUP_MAX_CONCURRENT_WORKERS: usize = 6;
+// 0.2.20：移动端群聊并行池上限（后台 WebView 个数）。超了的成员在拿名额时排队，
+// 不会多建 WebView；她这台中端机同时挂 5 个网页版会话已是上限。
+#[cfg(not(desktop))]
+const GROUP_MOBILE_POOL_SIZE: usize = 5;
 #[cfg(desktop)]
 const GROUP_IDLE_RECLAIM_MS: u64 = 10 * 60 * 1000;
 #[cfg(desktop)]
@@ -4046,6 +4050,16 @@ struct ActiveSessionSlot {
   committed: bool,
 }
 
+// 0.2.20：群聊并行池里一个成员的槽位。前台单槽（active_slot）不动，
+// 池子槽位按成员独立存在，committed 由池子页的 onPageFinished 事件置位。
+#[cfg(not(desktop))]
+struct PoolSessionSlot {
+  view_instance_id: u64,
+  switch_seq: u64,
+  committed: bool,
+  failed: bool,
+}
+
 #[cfg_attr(not(desktop), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct AccountQuotaEval {
@@ -4207,6 +4221,16 @@ struct InnerState {
   group_context_synced: HashMap<(String, AccountKey), (u64, u64)>,
   #[cfg(not(desktop))]
   mobile_group_turn_lock: Arc<tokio::sync::Mutex<()>>,
+  // 0.2.20：群聊并行池（移动端）。mobile_pool_supported 是 checkCapabilities
+  // 的缓存结果（None = 还没查过）；池子不可用时回合走原来的全局串行锁。
+  #[cfg(not(desktop))]
+  mobile_pool_supported: Option<bool>,
+  #[cfg(not(desktop))]
+  mobile_group_member_locks: HashMap<AccountKey, Arc<tokio::sync::Mutex<()>>>,
+  #[cfg(not(desktop))]
+  mobile_group_pool_semaphore: Arc<tokio::sync::Semaphore>,
+  #[cfg(not(desktop))]
+  group_pool_slots: HashMap<AccountKey, PoolSessionSlot>,
   #[cfg(desktop)]
   group_member_locks: HashMap<AccountKey, Arc<tokio::sync::Mutex<()>>>,
   #[cfg_attr(not(desktop), allow(dead_code))]
@@ -4305,6 +4329,16 @@ impl SessionManager {
         group_context_synced: HashMap::new(),
         #[cfg(not(desktop))]
         mobile_group_turn_lock: Arc::new(tokio::sync::Mutex::new(())),
+        #[cfg(not(desktop))]
+        mobile_pool_supported: None,
+        #[cfg(not(desktop))]
+        mobile_group_member_locks: HashMap::new(),
+        #[cfg(not(desktop))]
+        mobile_group_pool_semaphore: Arc::new(tokio::sync::Semaphore::new(
+          GROUP_MOBILE_POOL_SIZE,
+        )),
+        #[cfg(not(desktop))]
+        group_pool_slots: HashMap::new(),
         #[cfg(desktop)]
         group_member_locks: HashMap::new(),
         group_channel_last_account: HashMap::new(),
@@ -8955,6 +8989,60 @@ impl SessionManager {
           )
           .await;
       }
+      // 0.2.20：群聊并行池的就绪 / 失败信号，置位对应成员的池子槽位，
+      // 不碰前台单槽。
+      MobileSessionEvent::PoolPageLoadFinished {
+        provider_id,
+        uuid,
+        switch_seq,
+        view_instance_id,
+        url,
+      } => {
+        let Some(pid) = ProviderId::parse(&provider_id) else {
+          return;
+        };
+        let Some(norm_uuid) = normalize_uuid(&uuid) else {
+          return;
+        };
+        let Ok(parsed_url) = Url::parse(&url) else {
+          return;
+        };
+        self
+          .commit_pool_session(
+            AccountKey {
+              provider_id: pid,
+              uuid: norm_uuid,
+            },
+            view_instance_id,
+            switch_seq,
+            parsed_url,
+          )
+          .await;
+      }
+      MobileSessionEvent::PoolPageFailed {
+        provider_id,
+        uuid,
+        switch_seq,
+        view_instance_id,
+        ..
+      } => {
+        let Some(pid) = ProviderId::parse(&provider_id) else {
+          return;
+        };
+        let Some(norm_uuid) = normalize_uuid(&uuid) else {
+          return;
+        };
+        self
+          .fail_pool_session(
+            AccountKey {
+              provider_id: pid,
+              uuid: norm_uuid,
+            },
+            view_instance_id,
+            switch_seq,
+          )
+          .await;
+      }
       MobileSessionEvent::IdentityDetected {
         provider_id,
         uuid,
@@ -9783,11 +9871,18 @@ impl SessionManager {
     }
     #[cfg(not(desktop))]
     {
-      locked
+      let in_active = locked
         .active_slot
         .as_ref()
         .map(|s| s.account_key == *key && s.view_instance_id == view_instance_id)
-        .unwrap_or(false)
+        .unwrap_or(false);
+      // 0.2.20：池子成员的 view_instance_id 不在前台单槽里，认池子槽位。
+      let in_pool = locked
+        .group_pool_slots
+        .get(key)
+        .map(|s| s.view_instance_id == view_instance_id)
+        .unwrap_or(false);
+      in_active || in_pool
     }
   }
 
@@ -12996,8 +13091,8 @@ impl SessionManager {
         }
         #[cfg(mobile)]
         {
-          // 移动端只有一个前台会话：全局串行锁由 execute_mobile_webview_member_turn
-          // 全程持有，两个成员的回合绝不能交错。
+          // 0.2.20：池子可用时各成员在自己的后台 WebView 上并行跑回合；
+          // 池子不可用时 execute_mobile_webview_member_turn 内部回落全局串行锁。
           self
             .execute_mobile_webview_member_turn(
               app,
@@ -13878,6 +13973,238 @@ impl SessionManager {
     Some((href, ready))
   }
 
+  // 0.2.20：群聊并行池。以下函数只在移动端编译；iOS 上 checkCapabilities
+  // 拿不到 MULTI_PROFILE 支持时返回 false，回合走原来的串行老路。
+
+  #[cfg(not(desktop))]
+  async fn ensure_mobile_pool_supported(&self, app: &AppHandle) -> bool {
+    // 池子只在 Android 上走：iOS 的 WKWebView 插件没有池子命令。
+    if !cfg!(target_os = "android") {
+      return false;
+    }
+    if let Some(v) = {
+      let locked = self.inner.lock().await;
+      locked.mobile_pool_supported
+    } {
+      return v;
+    }
+    let supported = crate::platform::mobile::check_capabilities(app)
+      .await
+      .map(|c| c.multi_profile_supported)
+      .unwrap_or(false);
+    {
+      let mut locked = self.inner.lock().await;
+      locked.mobile_pool_supported = Some(supported);
+    }
+    supported
+  }
+
+  #[cfg(not(desktop))]
+  async fn commit_pool_session(
+    &self,
+    key: AccountKey,
+    view_instance_id: u64,
+    expected_seq: u64,
+    committed_url: Url,
+  ) {
+    // 池子槽位按成员独立，不走 current_seq 全局校验——多成员的 seq 各不相同，
+    // 用全局值校验会把并行的成员互相判成“已被切换”。
+    let Some(spec) = resolve_provider(&key.provider_id) else {
+      return;
+    };
+    if classify_top_level_url(&spec, &committed_url, false) != NavigationDecision::AllowHttps {
+      return;
+    }
+    let mut locked = self.inner.lock().await;
+    if let Some(slot) = locked.group_pool_slots.get_mut(&key) {
+      if slot.view_instance_id == view_instance_id && slot.switch_seq == expected_seq {
+        slot.committed = true;
+        slot.failed = false;
+      }
+    }
+  }
+
+  #[cfg(not(desktop))]
+  async fn fail_pool_session(
+    &self,
+    key: AccountKey,
+    view_instance_id: u64,
+    expected_seq: u64,
+  ) {
+    let mut locked = self.inner.lock().await;
+    if let Some(slot) = locked.group_pool_slots.get_mut(&key) {
+      if slot.view_instance_id == view_instance_id && slot.switch_seq == expected_seq {
+        slot.failed = true;
+        slot.committed = false;
+      }
+    }
+  }
+
+  #[cfg(not(desktop))]
+  async fn wait_pool_page_commit(
+    &self,
+    key: &AccountKey,
+    switch_seq: u64,
+    view_instance_id: u64,
+  ) -> Result<(), String> {
+    // 与 wait_mobile_page_commit 同款 200 次 × 250ms 超时；只看本成员的池子槽位。
+    for _ in 0..200 {
+      {
+        let locked = self.inner.lock().await;
+        match locked.group_pool_slots.get(key) {
+          Some(slot)
+            if slot.view_instance_id == view_instance_id && slot.switch_seq == switch_seq =>
+          {
+            if slot.committed {
+              return Ok(());
+            }
+            if slot.failed {
+              return Err("成员页面加载失败，请切换至该账号页面确认状态".to_string());
+            }
+          }
+          Some(_) => return Err("成员页面已被切换，请重试".to_string()),
+          None => return Err("成员页面未打开".to_string()),
+        }
+      }
+      tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    Err("成员页面加载超时，请切换至该账号页确认状态".to_string())
+  }
+
+  #[cfg(not(desktop))]
+  async fn open_pool_member_session_ready(
+    &self,
+    app: &AppHandle,
+    member_key: &AccountKey,
+  ) -> Result<(u64, u64, String), String> {
+    // 与 open_mobile_member_session 同款前置检查：账号存在、未登出、代理可解析。
+    // 不碰 active_slot / 前台 Activity，池子页在后台跑。
+    let switch_seq = self.current_seq.fetch_add(1, Ordering::SeqCst) + 1;
+    let view_instance_id = self.view_counter.fetch_add(1, Ordering::SeqCst);
+    let (account, spec) = {
+      let locked = self.inner.lock().await;
+      if !locked.conflicts.is_empty() {
+        return Err("存在 UUID 归属冲突，已停留在管理页".to_string());
+      }
+      let Some(acc) = locked
+        .store
+        .accounts
+        .iter()
+        .find(|a| a.provider_id == member_key.provider_id && a.uuid == member_key.uuid)
+        .cloned()
+      else {
+        return Err("账号不存在或已被移除".to_string());
+      };
+      if acc.auth_state == AuthState::LoggedOut {
+        return Err("该账号当前处于未登录状态，请先前往登录".to_string());
+      }
+      let spec = resolve_provider(&acc.provider_id)
+        .ok_or_else(|| "未找到对应的服务配置".to_string())?;
+      platform::parse_account_proxy(acc.proxy_url.as_deref().unwrap_or_default())?;
+      (acc, spec)
+    };
+    let timezone_init_script = account
+      .timezone
+      .as_deref()
+      .map(platform::build_timezone_override_init_js);
+    let payload = serde_json::json!({
+      "providerId": member_key.provider_id.as_str(),
+      "providerName": spec.info.short_name,
+      "uuid": member_key.uuid,
+      "entryUrl": spec.info.entry_url,
+      "allowedHosts": spec.allowed_hosts,
+      "timezoneInitScript": timezone_init_script,
+      "switchSeq": switch_seq,
+      "viewInstanceId": view_instance_id,
+    });
+    let reused = crate::platform::mobile::open_group_member_session(app, payload)
+      .await
+      .map_err(|e| format!("打开成员后台页面失败: {e}"))?;
+    {
+      let mut locked = self.inner.lock().await;
+      match locked.group_pool_slots.get_mut(member_key) {
+        Some(slot) if reused => {
+          // 复用已有池子页：页面早已加载过，沿用 committed，只换新一轮的 seq。
+          slot.view_instance_id = view_instance_id;
+          slot.switch_seq = switch_seq;
+          slot.failed = false;
+        }
+        _ => {
+          locked.group_pool_slots.insert(
+            member_key.clone(),
+            PoolSessionSlot {
+              view_instance_id,
+              switch_seq,
+              committed: false,
+              failed: false,
+            },
+          );
+        }
+      }
+    }
+    self
+      .wait_pool_page_commit(member_key, switch_seq, view_instance_id)
+      .await?;
+    Ok((view_instance_id, switch_seq, member_key.uuid.clone()))
+  }
+
+  #[cfg(not(desktop))]
+  async fn eval_pool_json(app: &AppHandle, uuid: &str, js: &str) -> Option<serde_json::Value> {
+    // 解析照抄 eval_mobile_json，只是 eval 的目标换成池子里的成员 WebView。
+    let raw = crate::platform::mobile::eval_group_member_js(app, uuid, js)
+      .await
+      .ok()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "null" {
+      return None;
+    }
+    if let Ok(inner_json) = serde_json::from_str::<String>(&raw) {
+      if let Ok(val) = serde_json::from_str::<serde_json::Value>(&inner_json) {
+        return Some(val);
+      }
+    }
+    serde_json::from_str::<serde_json::Value>(&raw).ok()
+  }
+
+  #[cfg(not(desktop))]
+  async fn eval_member_json(
+    app: &AppHandle,
+    uuid: &str,
+    js: &str,
+    pool: bool,
+  ) -> Option<serde_json::Value> {
+    if pool {
+      Self::eval_pool_json(app, uuid, js).await
+    } else {
+      Self::eval_mobile_json(app, uuid, js).await
+    }
+  }
+
+  #[cfg(not(desktop))]
+  async fn eval_member_page_state(
+    app: &AppHandle,
+    uuid: &str,
+    pool: bool,
+  ) -> Option<(String, bool)> {
+    let val = Self::eval_member_json(
+      app,
+      uuid,
+      "JSON.stringify({ href: window.location.href, ready: document.readyState })",
+      pool,
+    )
+    .await?;
+    let href = val
+      .get("href")
+      .and_then(|v| v.as_str())
+      .unwrap_or("")
+      .to_string();
+    if href.is_empty() {
+      return None;
+    }
+    let ready = val.get("ready").and_then(|v| v.as_str()) == Some("complete");
+    Some((href, ready))
+  }
+
   #[cfg(not(desktop))]
   async fn open_mobile_member_session(
     self: &Arc<Self>,
@@ -14061,12 +14388,13 @@ impl SessionManager {
     app: &AppHandle,
     uuid: &str,
     old_href_norm: &str,
+    pool: bool,
   ) -> Option<String> {
     // 等线程跳转落地：readyState complete 且规范化后的地址已离开旧页。
     // 最长 30 秒；超时后最后再读一次地址，只要已不在旧页就放行。
     for _ in 0..120 {
       tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-      if let Some((href, ready)) = Self::eval_mobile_page_state(app, uuid).await {
+      if let Some((href, ready)) = Self::eval_member_page_state(app, uuid, pool).await {
         if ready {
           if let Ok(url) = Url::parse(&href) {
             if Self::normalize_url_for_thread(&url) != old_href_norm {
@@ -14076,7 +14404,7 @@ impl SessionManager {
         }
       }
     }
-    if let Some((href, _)) = Self::eval_mobile_page_state(app, uuid).await {
+    if let Some((href, _)) = Self::eval_member_page_state(app, uuid, pool).await {
       if let Ok(url) = Url::parse(&href) {
         if Self::normalize_url_for_thread(&url) != old_href_norm {
           return Some(href);
@@ -14169,13 +14497,43 @@ impl SessionManager {
     attachment: Option<&GroupAttachment>,
     hop_depth: u8,
   ) -> Option<String> {
-    // 前台只有一个可见会话：整个回合（打开会话 → 轮询结束）持有全局串行锁，
-    // 并行模式下各成员的任务也会在这里排队，绝不交错。
-    let mobile_serial_lock = {
-      let locked = self.inner.lock().await;
-      Arc::clone(&locked.mobile_group_turn_lock)
-    };
-    let _mobile_serial_guard = mobile_serial_lock.lock_owned().await;
+    // 0.2.20：池子可用时走并行路——每成员一把锁 + 池子名额（上限 5 个，
+    // 超了的成员在拿名额时排队）；池子不可用时走原来的全局串行锁。
+    let mut use_pool = self.ensure_mobile_pool_supported(app).await;
+    let mut _pool_permit: Option<tokio::sync::OwnedSemaphorePermit> = None;
+    let mut _member_guard: Option<tokio::sync::OwnedMutexGuard<()>> = None;
+    let mut _serial_guard: Option<tokio::sync::OwnedMutexGuard<()>> = None;
+    if use_pool {
+      let sem = {
+        let locked = self.inner.lock().await;
+        Arc::clone(&locked.mobile_group_pool_semaphore)
+      };
+      match sem.acquire_owned().await {
+        Ok(permit) => {
+          _pool_permit = Some(permit);
+          let member_lock = {
+            let mut locked = self.inner.lock().await;
+            Arc::clone(
+              locked
+                .mobile_group_member_locks
+                .entry(member_key.clone())
+                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
+            )
+          };
+          _member_guard = Some(member_lock.lock_owned().await);
+        }
+        Err(_) => {
+          use_pool = false;
+        }
+      }
+    }
+    if !use_pool {
+      let mobile_serial_lock = {
+        let locked = self.inner.lock().await;
+        Arc::clone(&locked.mobile_group_turn_lock)
+      };
+      _serial_guard = Some(mobile_serial_lock.lock_owned().await);
+    }
 
     if !self
       .update_group_message_state(
@@ -14193,24 +14551,56 @@ impl SessionManager {
     }
 
     // 0.2.9：打开 + 等就绪带前台回落（open_mobile_member_session_ready）。
-    let (view_instance_id, _switch_seq, uuid) = match self
-      .open_mobile_member_session_ready(app, member_key)
-      .await
-    {
-      Ok(v) => v,
-      Err(err) => {
-        self
-          .update_group_message_state(
-            app,
-            group_id,
-            msg_id,
-            GroupReplyStatus::Error,
-            Some(String::new()),
-            Some(Some(err)),
-            true,
-          )
-          .await;
-        return None;
+    // 0.2.20：池子路先开池子页；打开失败（此时还没发消息）放掉名额与成员锁，
+    // 回落串行老路；串行打开失败才置 Error。
+    let (view_instance_id, _switch_seq, uuid) = if use_pool {
+      match self.open_pool_member_session_ready(app, member_key).await {
+        Ok(v) => v,
+        Err(_) => {
+          _pool_permit.take();
+          _member_guard.take();
+          use_pool = false;
+          let mobile_serial_lock = {
+            let locked = self.inner.lock().await;
+            Arc::clone(&locked.mobile_group_turn_lock)
+          };
+          _serial_guard = Some(mobile_serial_lock.lock_owned().await);
+          match self.open_mobile_member_session_ready(app, member_key).await {
+            Ok(v) => v,
+            Err(err) => {
+              self
+                .update_group_message_state(
+                  app,
+                  group_id,
+                  msg_id,
+                  GroupReplyStatus::Error,
+                  Some(String::new()),
+                  Some(Some(err)),
+                  true,
+                )
+                .await;
+              return None;
+            }
+          }
+        }
+      }
+    } else {
+      match self.open_mobile_member_session_ready(app, member_key).await {
+        Ok(v) => v,
+        Err(err) => {
+          self
+            .update_group_message_state(
+              app,
+              group_id,
+              msg_id,
+              GroupReplyStatus::Error,
+              Some(String::new()),
+              Some(Some(err)),
+              true,
+            )
+            .await;
+          return None;
+        }
       }
     };
 
@@ -14227,7 +14617,7 @@ impl SessionManager {
         .map(|tb| tb.thread_url.clone());
       (locked.app_data_dir.clone(), bound)
     };
-    let mut current_url = Self::eval_mobile_page_state(app, &uuid)
+    let mut current_url = Self::eval_member_page_state(app, &uuid, use_pool)
       .await
       .map(|(href, _)| href)
       .unwrap_or_default();
@@ -14250,8 +14640,8 @@ impl SessionManager {
             serde_json::to_string(&bound_str)
               .unwrap_or_else(|_| format!("\"{bound_str}\""))
           );
-          let _ = Self::eval_mobile_json(app, &uuid, &nav_js).await;
-          match Self::wait_mobile_navigation_settled(app, &uuid, &cur_norm).await {
+          let _ = Self::eval_member_json(app, &uuid, &nav_js, use_pool).await;
+          match Self::wait_mobile_navigation_settled(app, &uuid, &cur_norm, use_pool).await {
             Some(new_href) => current_url = new_href,
             None => {
               self
@@ -14334,7 +14724,7 @@ impl SessionManager {
     let mut send_res_opt = None;
     let mut send_eval_misses = 0usize;
     for attempt in 0..24 {
-      let send_res = match Self::eval_mobile_json(app, &uuid, &send_js).await {
+      let send_res = match Self::eval_member_json(app, &uuid, &send_js, use_pool).await {
         Some(v) => {
           send_eval_misses = 0;
           v
@@ -14444,7 +14834,7 @@ impl SessionManager {
     let mut trigger_reload_retry = false;
     for _ in 0..420 {
       tokio::time::sleep(std::time::Duration::from_millis(450)).await;
-      let res = match Self::eval_mobile_json(app, &uuid, &poll_js).await {
+      let res = match Self::eval_member_json(app, &uuid, &poll_js, use_pool).await {
         Some(v) => {
           poll_eval_misses = 0;
           v
@@ -14539,7 +14929,7 @@ impl SessionManager {
               true,
             )
             .await;
-          let done_url = Self::eval_mobile_page_state(app, &uuid)
+          let done_url = Self::eval_member_page_state(app, &uuid, use_pool)
             .await
             .map(|(h, _)| h)
             .unwrap_or_else(|| current_url.clone());
@@ -14636,9 +15026,9 @@ impl SessionManager {
         .await;
       // 页面已死或正在重载：再 reload 一次，等它落地（readyState complete，最长约 18 秒），
       // 期间读不到页面状态是正常的，先等着；等不到也不报错，下一轮发送循环自己会判。
-      let _ = Self::eval_mobile_json(app, &uuid, "window.location.reload()").await;
+      let _ = Self::eval_member_json(app, &uuid, "window.location.reload()", use_pool).await;
       for _ in 0..40 {
-        match Self::eval_mobile_page_state(app, &uuid).await {
+        match Self::eval_member_page_state(app, &uuid, use_pool).await {
           Some((_, true)) => break,
           _ => tokio::time::sleep(std::time::Duration::from_millis(450)).await,
         }
@@ -14660,7 +15050,7 @@ impl SessionManager {
           true,
         )
         .await;
-      let done_url = Self::eval_mobile_page_state(app, &uuid)
+      let done_url = Self::eval_member_page_state(app, &uuid, use_pool)
         .await
         .map(|(h, _)| h)
         .unwrap_or_else(|| current_url.clone());
