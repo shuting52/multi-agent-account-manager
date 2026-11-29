@@ -2892,6 +2892,109 @@ function formatComposerHintText(
   return "向全体成员发送（输入 @ 可点名，Enter 发送，Shift+Enter 换行）";
 }
 
+function renderGroupConversationSection(state: ManagerSnapshot, group: GroupChatRecord): string {
+  // 0.2.19：本群会话列表——群房间置顶一行 + 每位成员一行（头像、名字、最后一条消息、时间）。
+  // 点群房间回到群聊，点成员进他的一对一会话（复用 data-jump-provider / data-open-ext-agent-id 的全局点击处理，不另接事件）。
+  const lastMsg = group.messages[group.messages.length - 1];
+  const lastSenderName = lastMsg ? resolveGroupMessageSenderName(state, lastMsg) : "";
+  const roomPreview = lastMsg
+    ? lastMsg.role === "user"
+      ? `我: ${lastMsg.content}`
+      : lastMsg.status === "queued"
+        ? `${lastSenderName}: 排队等待回复…`
+        : lastMsg.content
+          ? `${lastSenderName}: ${lastMsg.content}`
+          : `${lastSenderName} 正在回复…`
+    : `${group.members.length} 位成员 · 点击开始群聊`;
+  const roomTime = lastMsg ? formatShortTime(lastMsg.createdAtMs) : "";
+  const avatarStack = group.members
+    .slice(0, 3)
+    .map((m) => {
+      const meta = resolveMemberMeta(state, m);
+      return renderMemberAvatarNode(
+        state,
+        meta.acc,
+        meta.alias || "成员",
+        "group-mini-avatar",
+        meta.ext?.kind
+      );
+    })
+    .join("");
+
+  const memberRows = group.members
+    .map((m) => {
+      const meta = resolveMemberMeta(state, m);
+      const lastFromMember = [...group.messages]
+        .reverse()
+        .find(
+          (msg) =>
+            msg.role === "assistant" && msg.sender && sameAccountKey(msg.sender, m)
+        );
+      const isBusy = group.messages.some(
+        (msg) =>
+          (msg.status === "queued" || msg.status === "sending" || msg.status === "streaming") &&
+          msg.sender &&
+          sameAccountKey(msg.sender, m)
+      );
+      const isNeedsAuth = group.messages.some(
+        (msg) =>
+          msg.status === "needs_auth" && msg.sender && sameAccountKey(msg.sender, m)
+      );
+      const preview = lastFromMember
+        ? lastFromMember.status === "queued"
+          ? "排队等待回复…"
+          : lastFromMember.status === "sending" || lastFromMember.status === "streaming"
+            ? "正在回复…"
+            : lastFromMember.status === "needs_auth"
+              ? "[待授权]"
+              : lastFromMember.content
+                ? lastFromMember.content
+                : "正在回复…"
+        : meta.loggedOut
+          ? "未登录"
+          : "还没有发言";
+      const time = lastFromMember ? formatShortTime(lastFromMember.createdAtMs) : "";
+      const jumpAttrs = meta.isExternal
+        ? `data-open-ext-agent-id="${escapeHtml(m.uuid)}"`
+        : `data-jump-provider="${escapeHtml(m.providerId)}" data-jump-uuid="${escapeHtml(m.uuid)}"`;
+      return `
+        <div class="group-conv-row" ${jumpAttrs} title="进入「${escapeHtml(meta.alias)}」的一对一会话">
+          ${renderMemberAvatarNode(state, meta.acc, meta.alias, "", meta.ext?.kind)}
+          <div class="group-row-meta">
+            <div class="group-row-top">
+              <span class="account-alias">${escapeHtml(meta.alias)}</span>
+              ${meta.providerShort ? `<span class="group-provider-tag">${escapeHtml(meta.providerShort)}</span>` : ""}
+              ${isNeedsAuth ? `<span class="quota-warning-badge low">待授权</span>` : isBusy ? `<span class="loading-status-badge">回复中</span>` : ""}
+            </div>
+            <div class="group-row-preview">${escapeHtml(preview)}</div>
+          </div>
+          ${time ? `<span class="group-conv-time">${escapeHtml(time)}</span>` : ""}
+        </div>
+      `;
+    })
+    .join("");
+
+  return `
+    <div class="group-conv-section">
+      <div class="group-conv-section-title">本群会话 <span class="count-badge">${group.members.length + 1}</span></div>
+      <div class="group-row active" data-select-group-id="${escapeHtml(group.id)}" title="回到群房间">
+        <div class="group-avatar-stack">
+          ${avatarStack || `<div class="avatar custom group-mini-avatar">群</div>`}
+        </div>
+        <div class="group-row-meta">
+          <div class="group-row-top">
+            <span class="account-alias">${escapeHtml(group.name)}</span>
+            <span class="group-count-pill">群房间 · ${group.members.length}人</span>
+          </div>
+          <div class="group-row-preview">${escapeHtml(roomPreview)}</div>
+        </div>
+        ${roomTime ? `<span class="group-conv-time">${escapeHtml(roomTime)}</span>` : ""}
+      </div>
+      ${memberRows}
+    </div>
+  `;
+}
+
 function renderGroupMiddleContent(state: ManagerSnapshot, provider: ProviderInfo): string {
   const noticeHtml = state.notice
     ? `
@@ -2972,6 +3075,10 @@ function renderGroupMiddleContent(state: ManagerSnapshot, provider: ProviderInfo
           })
           .join("");
 
+  const activeGroup = state.activeGroupId
+    ? state.groupChats.find((g) => g.id === state.activeGroupId)
+    : undefined;
+
   return `
     <div class="column-header">
       <div class="provider-title-wrap">
@@ -2985,6 +3092,7 @@ function renderGroupMiddleContent(state: ManagerSnapshot, provider: ProviderInfo
     </div>
     ${noticeHtml}
     <div class="account-list">${listBody}</div>
+    ${activeGroup ? renderGroupConversationSection(state, activeGroup) : ""}
     ${renderDownloadToast()}
     ${renderUpdateToast()}
     ${renderModal(state, provider)}
@@ -3146,6 +3254,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
       : activeGroup.messages
           .map((msg: GroupChatMessage) => {
             if (msg.role === "user") {
+              // 0.2.19：发给全体成员的广播在气泡上方标 @所有人（发给部分成员时沿用原来的 @名单）。
               const targetSummary =
                 msg.targets.length > 0 && msg.targets.length < activeGroup.members.length
                   ? `<div class="group-msg-targets">@${msg.targets
@@ -3155,7 +3264,10 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                       })
                       .map(escapeHtml)
                       .join(" · @")}</div>`
-                  : "";
+                  : msg.targets.length > 0 &&
+                      msg.targets.length >= activeGroup.members.length
+                    ? `<div class="group-msg-targets">@所有人</div>`
+                    : "";
               return `
                 <div class="group-msg user">
                   <div class="group-bubble user">

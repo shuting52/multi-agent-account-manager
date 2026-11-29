@@ -2846,6 +2846,45 @@ body,
   text-overflow: ellipsis;
 }
 
+/* 0.2.19：本群会话列表（群房间置顶 + 每位成员一行） */
+.group-conv-section {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.group-conv-section-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-sub);
+}
+
+.group-conv-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.group-conv-row:hover {
+  background: var(--card-hover);
+  border-color: var(--border);
+}
+
+.group-conv-time {
+  font-size: 11px;
+  color: var(--text-sub);
+  flex-shrink: 0;
+}
+
 .group-chat-stage {
   flex: 1;
   min-width: 0;
