@@ -57,7 +57,7 @@ pub fn builtin_site_adapters() -> Vec<SiteAdapterConfig> {
       id: "muse".to_string(),
       name: "Muse · Meta".to_string(),
       host_patterns: svec(&["muse.ai", "*.muse.ai"]),
-      composer_selectors: svec(&["textarea[placeholder*=\"消息\"]", "textarea"]),
+      composer_selectors: svec(&["textarea[placeholder*=\"消息\"]", "textarea", "[contenteditable=\"plaintext-only\"]", "[contenteditable=\"true\"]", "div[role=\"textbox\"]", "input[type=\"text\"]"]),
       send_button_selectors: svec(&["button[aria-label*=\"发送\"]", "button[title*=\"发送\"]"]),
       stop_button_selectors: svec(&[
         "button[aria-label*=\"停止\"]",
@@ -69,7 +69,7 @@ pub fn builtin_site_adapters() -> Vec<SiteAdapterConfig> {
         "[data-testid*=\"assistant\" i]",
       ]),
       new_chat_selectors: Vec::new(),
-      new_chat_url: None,
+      new_chat_url: Some("https://muse.ai/".to_string()),
       thread_url_patterns: Vec::new(),
       transient_status_words: svec(&[
         "正在预热",

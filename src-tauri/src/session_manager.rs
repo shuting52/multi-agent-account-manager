@@ -2415,7 +2415,7 @@ fn build_group_send_js(adapter: &SiteAdapterConfig, job_id: &str, prompt_text: &
     }
 
     if (!composer) {
-      const rawComposers = Array.from(document.querySelectorAll('textarea, [contenteditable="true"], [role="textbox"]'));
+      const rawComposers = Array.from(document.querySelectorAll('textarea, [contenteditable="true"], [contenteditable="plaintext-only"], [role="textbox"]'));
       const candidates = rawComposers.filter((el) => isUsableComposer(el) && isVisibleEl(el, 100, 16));
       candidates.sort((a, b) => {
         const score = (el) => {
@@ -2473,7 +2473,20 @@ fn build_group_send_js(adapter: &SiteAdapterConfig, job_id: &str, prompt_text: &
           try { location.href = entryUrl; } catch (_) {}
         }
       }
-      return JSON.stringify({ ok: false, status: 'no_composer', error: '当前页面未找到聊天输入框，请切换至该账号会话页检查' });
+      // 0.2.23：下次再报卡，卡上直接写明卡在哪一页、页上有几个可见候选输入框，
+      // 不用再靠截图猜。只取 pathname（截 80 字，不带 query），不含任何隐私信息。
+      const diagPath = (location.pathname || '/').slice(0, 80);
+      const countVisible = (sel) => {
+        let n = 0;
+        try {
+          for (const el of document.querySelectorAll(sel)) { if (isVisibleEl(el, 80, 16)) n++; }
+        } catch (_) {}
+        return n;
+      };
+      const nTa = countVisible('textarea');
+      const nCe = countVisible('[contenteditable="true"], [contenteditable="plaintext-only"]');
+      const nTb = countVisible('[role="textbox"]') + countVisible('input[type="text"]');
+      return JSON.stringify({ ok: false, status: 'no_composer', error: '当前页面未找到聊天输入框，请切换至该账号会话页检查（' + diagPath + ' · 候选：textarea ' + nTa + ' / 可编辑 ' + nCe + ' / 文本框 ' + nTb + '）' });
     }
 
     const resolveChatColumn = (comp) => {
