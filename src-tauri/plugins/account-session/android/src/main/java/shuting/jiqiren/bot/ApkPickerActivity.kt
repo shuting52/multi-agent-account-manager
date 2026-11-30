@@ -1,4 +1,4 @@
-package com.ldjx.accountmanager
+package shuting.jiqiren.bot
 
 import android.content.Intent
 import android.net.Uri

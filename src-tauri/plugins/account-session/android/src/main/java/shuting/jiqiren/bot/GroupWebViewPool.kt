@@ -1,4 +1,4 @@
-package com.ldjx.accountmanager
+package shuting.jiqiren.bot
 
 import android.content.Context
 import android.content.MutableContextWrapper

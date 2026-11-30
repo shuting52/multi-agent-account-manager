@@ -31,7 +31,7 @@ use tokio::sync::Mutex;
 use url::Url;
 use uuid::Uuid;
 
-pub const APP_TITLE: &str = "叠号";
+pub const APP_TITLE: &str = "多平台机器人";
 const MAX_GROUP_MEMBERS: usize = 30;
 const REVIEW_INLINE_CHAR_LIMIT: usize = 1200;
 const REVIEW_FALLBACK_CHAR_LIMIT: usize = 4500;
@@ -392,8 +392,11 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
             return;
           }
           if (Date.now() - st.since > 10000) {
+            // 0.2.24：10 秒没扫到不永久放弃，回到 idle 下一轮再试；
+            // 只有真的扫到码/满额标记、或缓存新鲜时才置 done。
             closeInviteSheet();
-            window.__maamReferralSweepDone = true;
+            st.phase = 'idle';
+            st.since = 0;
           }
         }
       } catch (_) {}
@@ -5174,6 +5177,8 @@ impl SessionManager {
     raw_proxy_url: Option<&str>,
     raw_timezone: Option<&str>,
     raw_cookies: Option<&str>,
+    raw_invite_code: Option<&str>,
+    raw_invite_remaining: Option<u32>,
   ) -> Result<ManagerSnapshot, String> {
     let provider_id = ProviderId::parse(raw_provider).ok_or_else(|| "无效的服务标识".to_string())?;
     let trimmed = raw_alias.trim();
@@ -5185,6 +5190,21 @@ impl SessionManager {
     let proxy_url = platform::parse_account_proxy(raw_proxy_url.unwrap_or_default())?
       .map(|url| platform::format_account_proxy(&url));
     let timezone = platform::parse_account_timezone(raw_timezone.unwrap_or_default())?;
+    // 0.2.24：新增弹窗里填的邀请码/剩余次数建号时就存下来（之前调 add_account
+    // 根本没传这两个字段，建号时填的码直接丢了）。校验规则与 rename 一致。
+    let invite_code = match raw_invite_code.map(|s| s.trim().to_uppercase()).filter(|s| !s.is_empty()) {
+      Some(clean) => {
+        if clean.len() > 12 || !clean.chars().all(|c| c.is_ascii_alphanumeric()) {
+          return Err("邀请码格式不对，应为 4-12 位字母或数字".to_string());
+        }
+        Some(clean)
+      }
+      None => None,
+    };
+    let invite_remaining = match raw_invite_remaining {
+      Some(rem) if rem > 1000 => return Err("剩余次数最多填 1000".to_string()),
+      other => other,
+    };
     let proxy_raw = proxy_url.clone().unwrap_or_default();
 
     let cookie_raw_opt = raw_cookies
@@ -5253,8 +5273,8 @@ impl SessionManager {
         auth_state: initial_auth,
         cookie_expires_at_ms: None,
         cookie_session_only: false,
-        invite_code: None,
-        invite_remaining: None,
+        invite_code,
+        invite_remaining,
       });
       if let Err(err) = save_store_atomic(&locked.store_path, &locked.store) {
         locked.store.accounts.pop();
@@ -5370,13 +5390,23 @@ impl SessionManager {
     if let Some(tz) = timezone_update {
       updated.timezone = tz;
     }
-    // 0.2.13：邀请码手动填写。码与剩余次数成对保存：码为空就两个都清掉；
-    // 只传剩余次数且已有码时只改剩余次数。
+    // 0.2.24：邀请码「设置一次、永不再设」——空码不再无条件清掉：
+    // 空码 + 剩余次数有值（哪怕是 0）只写剩余次数，码不动（满额标记不再被一次保存清掉）；
+    // 空码 + 剩余次数也没传，才清空码和剩余（保留「留空则不显示」）；
+    // 非空码写码，剩余次数只有传了才覆盖（只填码不填剩余时不丢旧剩余次数）；
+    // 只传剩余次数时哪怕现在没码也允许写（无码满额标记要能存）。
     if let Some(code_raw) = raw_invite_code {
       let clean = code_raw.trim().to_uppercase();
       if clean.is_empty() {
-        updated.invite_code = None;
-        updated.invite_remaining = None;
+        if let Some(rem) = raw_invite_remaining {
+          if rem > 1000 {
+            return Err("剩余次数最多填 1000".to_string());
+          }
+          updated.invite_remaining = Some(rem);
+        } else {
+          updated.invite_code = None;
+          updated.invite_remaining = None;
+        }
       } else {
         if clean.len() > 12 || !clean.chars().all(|c| c.is_ascii_alphanumeric()) {
           return Err("邀请码格式不对，应为 4-12 位字母或数字".to_string());
@@ -5385,17 +5415,15 @@ impl SessionManager {
           if rem > 1000 {
             return Err("剩余次数最多填 1000".to_string());
           }
+          updated.invite_remaining = Some(rem);
         }
         updated.invite_code = Some(clean);
-        updated.invite_remaining = raw_invite_remaining;
       }
     } else if let Some(rem) = raw_invite_remaining {
       if rem > 1000 {
         return Err("剩余次数最多填 1000".to_string());
       }
-      if updated.invite_code.is_some() {
-        updated.invite_remaining = Some(rem);
-      }
+      updated.invite_remaining = Some(rem);
     }
     let proxy_changed = updated.proxy_url != locked.store.accounts[index].proxy_url;
     let timezone_changed = updated.timezone != locked.store.accounts[index].timezone;
@@ -8169,7 +8197,9 @@ impl SessionManager {
       let timezone = account.timezone.clone();
       let uuid = Uuid::parse_str(&key.uuid).map_err(|err| format!("非法 UUID: {err}"))?;
       let profile_dir = locked.app_data_dir.join("profiles").join(&key.uuid);
-      (proxy_url, timezone, uuid, profile_dir, spec.info.entry_url)
+      // 0.2.24：新增/重新登录打开账号页时优先走直接登录页，没有就回落 entry_url。
+      let entry_url_str = spec.info.login_url.clone().unwrap_or(spec.info.entry_url);
+      (proxy_url, timezone, uuid, profile_dir, entry_url_str)
     };
     let uses_proxy = proxy_url.is_some();
 
@@ -8949,7 +8979,8 @@ impl SessionManager {
       uuid: account.uuid.clone(),
       alias: account.alias.clone(),
       auto_alias: account.auto_alias,
-      entry_url: spec.info.entry_url,
+      // 0.2.24：新增/重新登录打开账号页时优先走直接登录页，没有就回落 entry_url。
+      entry_url: spec.info.login_url.clone().unwrap_or(spec.info.entry_url),
       allowed_hosts: spec.allowed_hosts,
       proxy_url: account.proxy_url.clone(),
       timezone: account.timezone.clone(),

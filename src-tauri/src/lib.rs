@@ -48,6 +48,8 @@ async fn add_account(
   proxy_url: Option<String>,
   timezone: Option<String>,
   raw_cookies: Option<String>,
+  invite_code: Option<String>,
+  invite_remaining: Option<u32>,
 ) -> Result<ManagerSnapshot, String> {
   mgr
     .add_account(
@@ -57,6 +59,8 @@ async fn add_account(
       proxy_url.as_deref(),
       timezone.as_deref(),
       raw_cookies.as_deref(),
+      invite_code.as_deref(),
+      invite_remaining,
     )
     .await
 }
@@ -695,7 +699,7 @@ pub fn run() {
 
         let toggle_item = MenuItem::with_id(app, "tray_toggle", "显示 / 隐藏窗口", true, None::<&str>)?;
         let sep_item = PredefinedMenuItem::separator(app)?;
-        let quit_item = MenuItem::with_id(app, "tray_quit", "退出叠号", true, None::<&str>)?;
+        let quit_item = MenuItem::with_id(app, "tray_quit", "退出多平台机器人", true, None::<&str>)?;
         let tray_menu = Menu::with_items(app, &[&toggle_item, &sep_item, &quit_item])?;
         let tray_icon = match app.default_window_icon().cloned() {
           Some(icon) => icon,
@@ -704,7 +708,7 @@ pub fn run() {
         let _tray = TrayIconBuilder::with_id("main-tray")
           .icon(tray_icon)
           .menu(&tray_menu)
-          .tooltip("叠号 · AI 助手账号切换器")
+          .tooltip("多平台机器人 · AI 助手账号切换器")
           .show_menu_on_left_click(false)
           .on_menu_event(|app_handle, event| match event.id().as_ref() {
             "tray_toggle" => SessionManager::toggle_main_window(app_handle),

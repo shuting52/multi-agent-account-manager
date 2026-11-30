@@ -1,4 +1,4 @@
-package com.ldjx.accountmanager
+package shuting.jiqiren.bot
 
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -22,7 +22,7 @@ import android.widget.Toast
 class InstallStatusReceiver : BroadcastReceiver() {
 
     companion object {
-        const val ACTION_INSTALL_STATUS = "com.ldjx.accountmanager.INSTALL_STATUS"
+        const val ACTION_INSTALL_STATUS = "shuting.jiqiren.bot.INSTALL_STATUS"
     }
 
     override fun onReceive(context: Context, intent: Intent) {

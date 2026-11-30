@@ -1,4 +1,4 @@
-package com.ldjx.accountmanager
+package shuting.jiqiren.bot
 
 import android.net.Uri
 import app.tauri.plugin.Channel

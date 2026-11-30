@@ -1,8 +1,8 @@
-# 叠号（Multi-Agent Account Manager）
+# 多平台机器人（Multi-Agent Account Manager）
 
 [![LINUX DO](https://img.shields.io/badge/Community-LINUX%20DO-0064e0?style=flat-square)](https://linux.do/)
 
-基于 Tauri 2 构建的跨平台（macOS / Windows / Android）AI 助手多账号隔离与快速切换工具，安装后应用名称为 **叠号**。
+基于 Tauri 2 构建的跨平台（macOS / Windows / Android）AI 助手多账号隔离与快速切换工具，安装后应用名称为 **多平台机器人**。
 
 ## 支持服务与核心特性
 
@@ -99,24 +99,24 @@
 
 ### macOS 安装注意事项
 
-1. **拖入应用程序目录**：打开 `account-manager-macos-universal.dmg` 后，请务必将 `叠号.app` 拖入 `/Applications`（应用程序）文件夹再启动。切勿直接在 DMG 挂载镜像中运行，否则无法写入替换，应用内自动更新将改为打开解压目录提示手动替换。
-2. **提示「“叠号”已损坏，无法打开」或「无法验证开发者」**：
+1. **拖入应用程序目录**：打开 `account-manager-macos-universal.dmg` 后，请务必将 `多平台机器人.app` 拖入 `/Applications`（应用程序）文件夹再启动。切勿直接在 DMG 挂载镜像中运行，否则无法写入替换，应用内自动更新将改为打开解压目录提示手动替换。
+2. **提示「“多平台机器人”已损坏，无法打开」或「无法验证开发者」**：
    - 因未购买 Apple 付费开发者证书签名与公证（Notarization），macOS Gatekeeper 会对浏览器下载的应用附加隔离属性 `com.apple.quarantine`，从而触发「已损坏」拦截提示。
    - **解决方法一（推荐，终端移除隔离属性）**：
 
      ```bash
-     xattr -rd com.apple.quarantine /Applications/叠号.app
+     xattr -rd com.apple.quarantine /Applications/多平台机器人.app
      ```
 
      若提示权限不足，可使用：
 
      ```bash
-     sudo xattr -rd com.apple.quarantine /Applications/叠号.app
+     sudo xattr -rd com.apple.quarantine /Applications/多平台机器人.app
      ```
 
    - **解决方法二（系统设置放行）**：先点击一次「取消」，随后打开「系统设置 → 隐私与安全性」，在页面底部找到被拦截提示并点击「仍要打开」。
    - 若直接打开 `.dmg` 也提示异常，可先在终端对 `.dmg` 执行一次 `xattr -d com.apple.quarantine ~/Downloads/account-manager-macos-universal.dmg`。
-3. **数据保留**：账号配置保存在 `~/Library/Application Support/com.ldjx.accountmanager/`，Web 登录态保存在系统 `WKWebsiteDataStore` 中。后续覆盖安装或应用内更新均不会丢失已登录账号。
+3. **数据保留**：账号配置保存在 `~/Library/Application Support/shuting.jiqiren.bot/`，Web 登录态保存在系统 `WKWebsiteDataStore` 中。后续覆盖安装或应用内更新均不会丢失已登录账号。
 
 ### Windows 安装注意事项
 
@@ -133,7 +133,7 @@
 3. **WebView2 运行时依赖**：
    - 依赖系统内置的 Microsoft Edge WebView2 Runtime。Windows 11 默认已自带；部分精简版或老旧 Windows 10 若首次打开空白或无法启动，请前往 [Microsoft Edge WebView2 官方下载页](https://developer.microsoft.com/microsoft-edge/webview2/) 安装「常青独立安装程序（x64）」。
 4. **安装权限与数据保留**：
-   - 如安装到受系统保护目录需通过 UAC 授权。账号配置与各账号独立 WebView2 数据目录均保存在 `%APPDATA%\com.ldjx.accountmanager\`，覆盖安装或应用内更新均不会清除已有登录状态。
+   - 如安装到受系统保护目录需通过 UAC 授权。账号配置与各账号独立 WebView2 数据目录均保存在 `%APPDATA%\shuting.jiqiren.bot\`，覆盖安装或应用内更新均不会清除已有登录状态。
 
 ### Android 安装注意事项
 

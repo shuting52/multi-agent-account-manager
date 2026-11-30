@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "叠号",
-  "version": "0.2.23",
-  "identifier": "com.ldjx.accountmanager",
+  "productName": "多平台机器人",
+  "version": "0.2.24",
+  "identifier": "shuting.jiqiren.bot",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",

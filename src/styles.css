@@ -4837,6 +4837,41 @@ body,
   max-height: 160px;
 }
 
+/* ── 0.2.24 移动端群聊排版重做（图二：底部控制条盖住成员行、模式行/动作按钮右端被切）── */
+/* 根因：.mobile-shell 是纵向 flex 列，中栏（.account-list + .group-conv-section）与
+   .mobile-group-stage 共用一列空间；.group-conv-section 没有 overflow，自动最小高度
+   等于全部成员行之和，空间不够时它被压扁、内容溢出到下面的 stage 底下，看起来就是
+   「0913 那行只剩一半」。修法只动群聊页：成员/会话区自己滚动、永不溢出；模式行与
+   动作行不够就换行，不再横向裁切；A2A 提示行允许换行显示全文。 */
+.mobile-shell .group-conv-section {
+  min-height: 0;
+  max-height: 32vh;
+  overflow-y: auto;
+  flex-shrink: 1;
+}
+
+/* 中栏列表至少留出一张卡的高度，不被 stage 挤到 0 */
+.mobile-shell .account-list {
+  min-height: 88px;
+}
+
+/* 模式行：换行排下，两组各占一行，全部按钮完整可见 */
+.mobile-group-stage .group-workflow-bar {
+  flex-wrap: wrap;
+  overflow-x: visible;
+}
+
+/* 动作行：不够就换两行，全部按钮完整显示 */
+.mobile-group-stage .group-composer-actions {
+  flex-wrap: wrap;
+  overflow-x: visible;
+}
+
+/* A2A 提示行：允许换行显示全文，不再单行省略 */
+.mobile-group-stage .group-composer-hint {
+  white-space: normal;
+}
+
 /* ── 0.2.8 群聊顶部收纳条（置顶，默认收起）── */
 .group-header-toggle-bar {
   flex-shrink: 0;

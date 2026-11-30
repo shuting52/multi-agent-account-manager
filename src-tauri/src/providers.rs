@@ -165,6 +165,9 @@ pub struct ProviderInfo {
   pub enabled: bool,
   pub status_text: String,
   pub entry_url: String,
+  /// 直接登录页：新增/重新登录打开账号页时优先用它，没有就回落 entry_url。
+  /// 只填有把握的登录地址，不确定的留 None，绝不编地址。
+  pub login_url: Option<String>,
   pub homepage_url: String,
   pub callback_origins: Vec<String>,
   pub verified_methods: Vec<String>,
@@ -195,6 +198,7 @@ pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
         app_package: None,
         store_url: None,
         entry_url: "https://muse.ai/".to_string(),
+        login_url: None,
         homepage_url: "https://muse.ai/".to_string(),
         callback_origins: vec![
           "https://muse.ai".to_string(),
@@ -227,6 +231,7 @@ pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
         app_package: None,
         store_url: None,
         entry_url: "https://app.hark.com/".to_string(),
+        login_url: None,
         homepage_url: "https://hark.com/".to_string(),
         callback_origins: vec![
           "https://app.hark.com".to_string(),
@@ -256,6 +261,7 @@ pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
         app_package: None,
         store_url: None,
         entry_url: "https://cue.im/login".to_string(),
+        login_url: None,
         homepage_url: "https://cue.im/".to_string(),
         callback_origins: vec!["https://cue.im".to_string()],
         verified_methods: vec![
@@ -284,6 +290,7 @@ pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
         app_package: None,
         store_url: None,
         entry_url: "https://chatgpt.com/".to_string(),
+        login_url: Some("https://chatgpt.com/auth/login".to_string()),
         homepage_url: "https://chatgpt.com/".to_string(),
         callback_origins: vec!["https://chatgpt.com".to_string()],
         verified_methods: vec![
@@ -311,6 +318,7 @@ pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
         app_package: None,
         store_url: None,
         entry_url: "https://www.doubao.com/".to_string(),
+        login_url: None,
         homepage_url: "https://www.doubao.com/".to_string(),
         callback_origins: vec!["https://www.doubao.com".to_string()],
         verified_methods: vec!["phone".to_string(), "email".to_string()],
@@ -333,6 +341,7 @@ pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
         app_package: None,
         store_url: None,
         entry_url: "https://jimeng.jianying.com/".to_string(),
+        login_url: None,
         homepage_url: "https://jimeng.jianying.com/".to_string(),
         callback_origins: vec!["https://jimeng.jianying.com".to_string()],
         verified_methods: vec!["phone".to_string()],
@@ -354,6 +363,7 @@ pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
         app_package: None,
         store_url: None,
         entry_url: "https://claude.ai/".to_string(),
+        login_url: Some("https://claude.ai/login".to_string()),
         homepage_url: "https://claude.ai/".to_string(),
         callback_origins: vec!["https://claude.ai".to_string()],
         verified_methods: vec![
@@ -380,6 +390,7 @@ pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
         app_package: None,
         store_url: None,
         entry_url: "https://www.dola.com/".to_string(),
+        login_url: None,
         homepage_url: "https://dola.ai/".to_string(),
         callback_origins: vec!["https://dola.ai".to_string()],
         verified_methods: vec!["google".to_string(), "email".to_string()],
@@ -403,6 +414,7 @@ pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
         app_package: None,
         store_url: None,
         entry_url: "https://www.workbuddy.cn/app".to_string(), // 网页版在 /app，首页只是下载页
+        login_url: None,
         homepage_url: "https://www.workbuddy.cn/".to_string(),
         callback_origins: vec!["https://www.workbuddy.cn".to_string()],
         verified_methods: vec!["phone".to_string(), "email".to_string()],
@@ -426,6 +438,7 @@ pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
         app_package: Some("ai.wabi.android.app".to_string()),
         store_url: Some("https://play.google.com/store/apps/details?id=ai.wabi.android.app".to_string()),
         entry_url: "https://wabi.ai/".to_string(),
+        login_url: None,
         homepage_url: "https://wabi.ai/".to_string(),
         callback_origins: vec!["https://wabi.ai".to_string()],
         verified_methods: vec![
@@ -451,6 +464,7 @@ pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
         app_package: None,
         store_url: None,
         entry_url: "https://chat.deepseek.com/".to_string(),
+        login_url: None,
         homepage_url: "https://chat.deepseek.com/".to_string(),
         callback_origins: vec!["https://chat.deepseek.com".to_string()],
         verified_methods: vec!["phone".to_string(), "email".to_string()],

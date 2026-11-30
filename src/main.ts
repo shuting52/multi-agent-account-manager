@@ -412,7 +412,10 @@ const updateState: {
   outcomeMessage: string | null;
   lastCheckedAt: number;
   lastFailedAt: number;
-  autoPromptedVersion: string | null;
+  // 0.2.24：上次自动弹出更新弹窗的时间戳（节流用）。之前用 autoPromptedVersion
+  // 做一次性开关，一个版本弹过（或被关掉）一次之后就再也不弹，是旧版收不到
+  // 新版提醒的根因。updateState 只在内存里，冷启动本来就清零。
+  lastAutoPromptedAt: number;
 } = {
   checking: false,
   installing: false,
@@ -425,7 +428,7 @@ const updateState: {
   outcomeMessage: null,
   lastCheckedAt: 0,
   lastFailedAt: 0,
-  autoPromptedVersion: null,
+  lastAutoPromptedAt: 0,
 };
 
 const scrollOffsets: Record<string, number> = {};
@@ -1141,14 +1144,15 @@ async function runCheckForUpdates(silent: boolean): Promise<void> {
       // 有新版才弹更新弹窗。res.releaseNotes 来自 raw 清单 releases/latest.json
       // 当期最新版（0.2.16 起只走 raw，不再回退 GitHub Release），
       // 不会再出现旧版说明。
-      // 手动检查每次都弹；自动静默检查只对未提示过的版本弹一次。
+      // 手动检查每次都弹；自动静默检查用时间戳节流：冷启动后第一次查到新版就弹，
+      // 上次自动弹过 2 小时内不再重复弹（不再用版本号做一次性开关）。
       clearUpdateToast();
       if (
         modal.kind === "none" &&
         !updateState.installing &&
-        (!silent || res.latestVersion !== updateState.autoPromptedVersion)
+        (!silent || Date.now() - updateState.lastAutoPromptedAt >= 2 * 60 * 60 * 1000)
       ) {
-        updateState.autoPromptedVersion = res.latestVersion;
+        updateState.lastAutoPromptedAt = Date.now();
         await setModal({ kind: "update" });
       }
     } else {
@@ -3694,8 +3698,8 @@ function render(): void {
     root.innerHTML = `
       <div class="desktop-shell">
         <aside class="service-rail">
-          <div class="rail-brand" title="叠号 · AI 助手账号切换器">
-            <img src="/logos/app-logo.svg" alt="叠号" class="rail-brand-img" draggable="false" />
+          <div class="rail-brand" title="多平台机器人 · AI 助手账号切换器">
+            <img src="/logos/app-logo.svg" alt="多平台机器人" class="rail-brand-img" draggable="false" />
           </div>
           <div class="rail-divider"></div>
           <div class="rail-providers">
@@ -6140,6 +6144,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             proxyUrl,
             timezone,
             rawCookies: rawCookies || undefined,
+            inviteCode,
+            inviteRemaining,
           })
           : await callCommand("rename_account", {
             providerId: currentModal.account.providerId,

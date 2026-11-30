@@ -1,4 +1,4 @@
-package com.ldjx.accountmanager
+package shuting.jiqiren.bot
 
 import android.annotation.SuppressLint
 import android.app.DownloadManager
