@@ -1,13 +1,13 @@
 {
-  "version": "0.2.20",
-  "notes": "增加：\n- 群聊真并行：群里多个成员同时在线、同时回，不再一个一个串行排队（每个成员一个后台 WebView，各自独立的 Cookie 空间）\n\n优化：\n- 群聊派发状态改成并行显示：每位成员“正在打开/投递中/回复中”各自的状态，不再显示“第 N/M 位”；并行成员默认上限 5 个，超了自动排队\n\n删除：\n- 无",
-  "pubDate": "2026-11-30T01:05:00Z",
+  "version": "0.2.22",
+  "notes": "增加：\n- 满额时卡片直接显示“邀请已满”\n- 邀请码显示后会存下来，升级版本也不消失\n\n优化：\n- 群聊同步找不到聊天输入框时，先等一会儿再回聊天入口重试，两次找不到才报错\n- 满额账号不再每轮重复扫邀请页\n\n删除：\n- 无",
+  "pubDate": "2026-11-30T08:26:32Z",
   "platforms": {
     "android": {
       "url": "https://raw.githubusercontent.com/shuting52/multi-agent-account-manager/main/releases/account-manager-android-latest.apk",
-      "sha256": "8fcf2ac1a8eb87b3c6576c7b21ce2182c4609257a3ebf4a27c4ff762bc91e2a9",
-      "filename": "account-manager-android-0.2.20.apk",
-      "size": 39927973
+      "sha256": "9b13ed0cc34b5db502c306d168d2dee005019d2b73405af534b7c6fa0007ea5b",
+      "filename": "account-manager-android-0.2.22.apk",
+      "size": 39903397
     }
   }
 }
