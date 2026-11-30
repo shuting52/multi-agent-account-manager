@@ -222,6 +222,16 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
     const saveReferral = (code, remaining) => {
       if (typeof code !== 'string') return;
       const clean = code.trim().toUpperCase();
+      // 0.2.22：满额页没有码——空码 + remaining 0 是满额标记，照样存下来
+      //（写 window.__maamReferral 和 localStorage），卡片才能显示“邀请已满”。
+      if (clean === '') {
+        if (remaining === 0) {
+          const obj = { code: '', remaining: 0, ts: Date.now() };
+          window.__maamReferral = obj;
+          try { localStorage.setItem('__maam_cached_referral__', JSON.stringify(obj)); } catch (_) {}
+        }
+        return;
+      }
       if (!/^[A-Z0-9]{4,12}$/.test(clean)) return;
       const rem = typeof remaining === 'number' && Number.isFinite(remaining) && remaining >= 0 && remaining <= 1000
         ? Math.floor(remaining) : null;
@@ -231,11 +241,13 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
     };
     const referralOut = () => {
       try {
-        if (window.__maamReferral && window.__maamReferral.code) return window.__maamReferral;
+        // 0.2.22：满额标记（空码 + remaining 0）也要交出去，否则同步合并不认。
+        const cur = window.__maamReferral;
+        if (cur && (cur.code || cur.remaining === 0)) return cur;
         const cached = localStorage.getItem('__maam_cached_referral__');
         if (cached) {
           const d = JSON.parse(cached);
-          if (d && d.code) { window.__maamReferral = d; return d; }
+          if (d && (d.code || d.remaining === 0)) { window.__maamReferral = d; return d; }
         }
       } catch (_) {}
       return window.__maamReferral || null;
@@ -247,7 +259,8 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
     const scanReferralDom = (txt) => {
       try {
         const text = typeof txt === 'string' ? txt : ((document.body && document.body.innerText) || '');
-        if (!text || !/邀请好友|邀请码|Invite friends|referral/i.test(text)) return;
+        // 0.2.22：满额页只写“邀请已满”，不含“邀请好友/邀请码”，入口也要认满额文案。
+        if (!text || !/邀请好友|邀请码|Invite friends|referral|邀请已满|次数已用完|名额已满/i.test(text)) return;
         let rem = null;
         const mRem = text.match(/还可使用\s*(\d+)\s*次/);
         if (mRem) rem = parseInt(mRem[1], 10);
@@ -280,6 +293,8 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
         else if (rem !== null && window.__maamReferral && window.__maamReferral.code) {
           saveReferral(window.__maamReferral.code, rem);
         }
+        // 0.2.22：满额（rem 0）就算没码也要存下来，否则满额永远认不出来。
+        else if (rem === 0) saveReferral('', 0);
       } catch (_) {}
     };
     // 0.2.15：邀请页自动扫。0.2.14 只在邀请页已经打开时才扫得到，但同
@@ -289,12 +304,14 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
     // 免得邀请页在用户眼前自己弹出来；扫的过程中一旦可见也立刻关页收手。
     const referralCacheFresh = () => {
       try {
-        const cur = (window.__maamReferral && window.__maamReferral.code) ? window.__maamReferral : null;
+        // 0.2.22：满额标记（空码 + remaining 0）也算有效缓存，别让满额账号每轮白扫。
+        const hasRef = (o) => o && (o.code || o.remaining === 0);
+        const cur = hasRef(window.__maamReferral) ? window.__maamReferral : null;
         if (cur && typeof cur.ts === 'number' && Date.now() - cur.ts < 24 * 3600 * 1000) return true;
         const cached = localStorage.getItem('__maam_cached_referral__');
         if (cached) {
           const d = JSON.parse(cached);
-          if (d && d.code && typeof d.ts === 'number' && Date.now() - d.ts < 24 * 3600 * 1000) return true;
+          if (hasRef(d) && typeof d.ts === 'number' && Date.now() - d.ts < 24 * 3600 * 1000) return true;
         }
       } catch (_) {}
       return false;
@@ -367,7 +384,9 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
         }
         if (st.phase === 'clicked') {
           scanReferralDom();
-          if (window.__maamReferral && window.__maamReferral.code) {
+          // 0.2.22：满额标记（空码 + remaining 0）也算扫到了，别让满额账号每轮白扫。
+          const gotRef = window.__maamReferral && (window.__maamReferral.code || window.__maamReferral.remaining === 0);
+          if (gotRef) {
             closeInviteSheet();
             window.__maamReferralSweepDone = true;
             return;
@@ -2433,6 +2452,25 @@ fn build_group_send_js(adapter: &SiteAdapterConfig, job_id: &str, prompt_text: &
             try { tb.click(); } catch (_) {}
             break;
           }
+        }
+      }
+      // 0.2.22：输入框晚到也可能是页面根本不在聊天页。Rust 侧对 no_composer
+      // 已轮询 24 次、每次间隔 500ms（约 12 秒），先让它等；还找不到就导航
+      // 到该平台的聊天入口（adapter.newChatUrl，没有就回站点首页）再查一次；
+      // 两次都找不到才报 no_composer。同一页只导航一次，且已在入口页上不再导航。
+      // 这里不做同步忙等——忙等会冻住 WebView 主线程，SPA 反而永远渲染不出输入框。
+      const navTries = (window.__maamNoComposerTries = (window.__maamNoComposerTries || 0) + 1);
+      if (navTries >= 6 && !window.__maamChatNavDone) {
+        const entryUrl = (adapter && adapter.newChatUrl) || (location.origin + '/');
+        const normUrl = (u) => {
+          try {
+            const x = new URL(u, location.href);
+            return x.origin + x.pathname.replace(/\/+$/, '');
+          } catch (_) { return String(u || ''); }
+        };
+        if (entryUrl && normUrl(entryUrl) !== normUrl(location.href)) {
+          window.__maamChatNavDone = true;
+          try { location.href = entryUrl; } catch (_) {}
         }
       }
       return JSON.stringify({ ok: false, status: 'no_composer', error: '当前页面未找到聊天输入框，请切换至该账号会话页检查' });
@@ -9068,7 +9106,8 @@ impl SessionManager {
         let parsed_referral = referral_json
           .as_deref()
           .and_then(|s| serde_json::from_str::<ReferralInfo>(s).ok())
-          .filter(|r| !r.code.trim().is_empty());
+          // 0.2.22：满额标记（空码 + remaining 0）也要放行，否则满额合并不认。
+          .filter(|r| !r.code.trim().is_empty() || r.remaining == Some(0));
         self
           .apply_detected_metadata(
             app,
@@ -9836,7 +9875,8 @@ impl SessionManager {
       .get("referral")
       .filter(|v| !v.is_null())
       .and_then(|v| serde_json::from_value::<ReferralInfo>(v.clone()).ok())
-      .filter(|r| !r.code.trim().is_empty());
+      // 0.2.22：满额标记（空码 + remaining 0）也要放行，否则满额合并不认。
+      .filter(|r| !r.code.trim().is_empty() || r.remaining == Some(0));
     let pending_hotkey = val
       .get("pendingHotkey")
       .and_then(|v| v.as_u64())
@@ -10228,9 +10268,16 @@ impl SessionManager {
     }
 
     // 0.2.13：探针嗅探到的邀请码只补空缺、不覆盖手动填写；同一码只刷新剩余次数。
+    // 0.2.22：满额标记（空码 + remaining 0）只把剩余次数写成 0，码不动——
+    // 之前没码的不写码，已有码的手动码也不覆盖；卡片靠 remaining 0 显示“邀请已满”。
     if let Some(ref_info) = referral_opt {
       let clean_code = ref_info.code.trim().to_uppercase();
-      if !clean_code.is_empty()
+      if clean_code.is_empty() && ref_info.remaining == Some(0) {
+        if target.invite_remaining != Some(0) {
+          target.invite_remaining = Some(0);
+          changed = true;
+        }
+      } else if !clean_code.is_empty()
         && clean_code.len() <= 12
         && clean_code.chars().all(|c| c.is_ascii_alphanumeric())
       {

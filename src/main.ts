@@ -989,7 +989,8 @@ function renderQuotaDetailPanel(
     const inviteRemaining =
       typeof acc.inviteRemaining === "number" ? acc.inviteRemaining : null;
     // 0.2.17：剩余 0 次就是满额，芯片只显示“邀请已满”，不再显示码和剩余次数。
-    const inviteFull = inviteCode !== "" && inviteRemaining === 0;
+    // 0.2.22：满额页没有码，码有没有都算满额——只看剩余次数是不是 0。
+    const inviteFull = inviteRemaining === 0;
     const inviteText = inviteFull
       ? "邀请已满"
       : inviteCode
