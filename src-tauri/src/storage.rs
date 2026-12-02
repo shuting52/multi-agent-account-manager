@@ -86,6 +86,9 @@ pub struct QuotaDetail {
   pub extra_subtext: Option<String>,
   #[serde(default)]
   pub extra_used_percent: Option<u8>,
+  // 0.2.25：订阅接口的重置时间戳（ISO，如 2026-12-02T11:02:00Z），供 diehao-usage.json 的 resetIso。
+  #[serde(default)]
+  pub resets_at: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]

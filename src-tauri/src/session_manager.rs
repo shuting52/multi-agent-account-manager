@@ -18,6 +18,7 @@ use crate::storage::{
   GroupWorkflowMode, QuotaDetail, ReferralInfo,
 };
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 #[cfg(desktop)]
 use std::collections::VecDeque;
 use std::collections::{HashMap, HashSet};
@@ -578,6 +579,20 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
           }
         }
       }
+      // 0.2.25：重置时间戳原样打通（epoch 秒/毫秒或 ISO 字符串 -> ISO），供 diehao-usage.json 的 resetIso。
+      const resetIso = (() => {
+        const v = u.resetsAt ?? u.resets_at;
+        if (typeof v === 'number' && v > 1000000000) {
+          const ms = v > 100000000000 ? v : v * 1000;
+          const d = new Date(ms);
+          return Number.isNaN(d.getTime()) ? null : d.toISOString();
+        }
+        if (typeof v === 'string' && v.trim()) {
+          const d = new Date(v.trim());
+          return Number.isNaN(d.getTime()) ? null : d.toISOString();
+        }
+        return null;
+      })();
       const topupVal = (typeof s.topupRowValueLabel === 'string' && s.topupRowValueLabel.trim())
         || (typeof s.topup_row_value_label === 'string' && s.topup_row_value_label.trim())
         || '';
@@ -605,7 +620,8 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
         extraLabel,
         extraValue,
         extraSubtext,
-        extraUsedPercent
+        extraUsedPercent,
+        resetsAt: resetIso
       };
     };
     window.__maamMapSub = mapSub;
@@ -4070,6 +4086,68 @@ pub struct DownloadNoticeEvent {
   pub error: Option<String>,
 }
 
+// 0.2.25：导出给淑婷分身读的 diehao-usage.json。字段名即 JSON 里的 camelCase 名；
+// 邮箱只放指纹 + 打码，绝不放明文；缺失一律 null，绝不编数。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageAccountJson {
+  pub email_sha256: Option<String>,
+  pub email_masked: Option<String>,
+  pub used_pct: Option<u8>,
+  pub reset_text: Option<String>,
+  pub reset_iso: Option<String>,
+  pub additional_used_pct: Option<u8>,
+  pub additional_left: Option<String>,
+  pub invite_code: Option<String>,
+  pub invite_remaining: Option<u32>,
+  pub avatar_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UsageExportDoc {
+  pub updated_at: String,
+  pub accounts: Vec<UsageAccountJson>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportUsageJsonResponse {
+  pub filename: String,
+  pub usage_json: String,
+  pub account_count: usize,
+  pub updated_at: String,
+}
+
+// epoch 毫秒 -> ISO 8601 UTC（如 2026-12-02T11:02:00Z），不引 chrono。
+fn iso8601_utc(ms: u64) -> String {
+  let secs = ms / 1000;
+  let days = (secs / 86400) as i64;
+  let rem = secs % 86400;
+  let (hh, mm, ss) = (rem / 3600, (rem % 3600) / 60, rem % 60);
+  let z = days + 719468;
+  let era = if z >= 0 { z } else { z - 146096 } / 146097;
+  let doe = z - era * 146097;
+  let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  let y = yoe + era * 400;
+  let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  let mp = (5 * doy + 2) / 153;
+  let d = doy - (153 * mp + 2) / 5 + 1;
+  let m = if mp < 10 { mp + 3 } else { mp - 9 };
+  let y = if m <= 2 { y + 1 } else { y };
+  format!("{y:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}Z")
+}
+
+fn mask_email(norm: &str) -> String {
+  match norm.split_once('@') {
+    Some((local, domain)) => {
+      let head: String = domain.chars().take(2).collect();
+      format!("{local}@{head}…")
+    }
+    None => norm.to_string(),
+  }
+}
+
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 struct PendingExternalAuth {
@@ -6922,6 +7000,93 @@ impl SessionManager {
       bundle_json,
       account_count,
       cookie_account_count,
+    })
+  }
+
+  // 0.2.25：从 store 实时生成 diehao-usage.json（只含 Muse 账号；至少有一项
+  // 额度/邀请数据才收录）。返回 (JSON 字符串, 收录账号数)。
+  fn build_usage_json(accounts: &[AccountRecord], updated_at: &str) -> (String, usize) {
+    let mut list: Vec<UsageAccountJson> = Vec::new();
+    for acc in accounts {
+      if !acc.provider_id.is_muse() {
+        continue;
+      }
+      let detail = acc.quota_detail.as_ref();
+      let used_pct = acc
+        .quota_percent
+        .or_else(|| detail.and_then(|d| d.plan_used_percent));
+      let has_code = acc
+        .invite_code
+        .as_ref()
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
+      if used_pct.is_none() && !has_code {
+        continue;
+      }
+      let (email_sha256, email_masked) = {
+        let alias = acc.alias.trim();
+        if alias.contains('@') {
+          let norm: String = alias
+            .to_lowercase()
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+          let mut hasher = Sha256::new();
+          hasher.update(norm.as_bytes());
+          let digest = hasher.finalize();
+          let sha = digest.iter().map(|b| format!("{b:02x}")).collect::<String>();
+          (Some(sha), Some(mask_email(&norm)))
+        } else {
+          (None, None)
+        }
+      };
+      let reset_text = detail.and_then(|d| d.plan_subtext.as_ref()).map(|s| {
+        s.strip_prefix("将在 ")
+          .or_else(|| s.strip_prefix("将在"))
+          .unwrap_or(s)
+          .to_string()
+      });
+      let avatar_url = acc
+        .avatar_url
+        .as_ref()
+        .filter(|u| u.starts_with("http"))
+        .cloned();
+      list.push(UsageAccountJson {
+        email_sha256,
+        email_masked,
+        used_pct,
+        reset_text,
+        reset_iso: detail.and_then(|d| d.resets_at.clone()),
+        additional_used_pct: detail.and_then(|d| d.extra_used_percent),
+        additional_left: detail.and_then(|d| d.extra_value.clone()),
+        invite_code: acc.invite_code.clone(),
+        invite_remaining: acc.invite_remaining,
+        avatar_url,
+      });
+    }
+    let count = list.len();
+    let doc = UsageExportDoc {
+      updated_at: updated_at.to_string(),
+      accounts: list,
+    };
+    let json =
+      serde_json::to_string(&doc).unwrap_or_else(|_| "{\"updatedAt\":null,\"accounts\":[]}".to_string());
+    (json, count)
+  }
+
+  // 0.2.25：导出使用数据。移动端不写文件，只把 JSON 串交给前端下载/复制
+  //（照抄 export_sync_bundle 的移动端做法）；仓库那份由用户转发导出的文件后入仓。
+  pub async fn export_usage_json(&self) -> Result<ExportUsageJsonResponse, String> {
+    let updated_at = iso8601_utc(now_ms());
+    let (usage_json, account_count) = {
+      let locked = self.inner.lock().await;
+      Self::build_usage_json(&locked.store.accounts, &updated_at)
+    };
+    Ok(ExportUsageJsonResponse {
+      filename: "diehao-usage.json".to_string(),
+      usage_json,
+      account_count,
+      updated_at,
     })
   }
 
@@ -10366,6 +10531,11 @@ impl SessionManager {
 
     let snap_opt = if changed {
       if save_store_atomic(&locked.store_path, &locked.store).is_ok() {
+        // 0.2.25：同步到新数时顺手在数据目录留一份 diehao-usage.json 当本地留底
+        //（失败静默；仓库那份仍走导出功能人工转发）。
+        let (usage_json, _) =
+          Self::build_usage_json(&locked.store.accounts, &iso8601_utc(now_ms()));
+        let _ = std::fs::write(locked.app_data_dir.join("diehao-usage.json"), usage_json);
         Some(Self::snapshot_from_locked(locked))
       } else {
         None

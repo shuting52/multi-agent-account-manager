@@ -9,7 +9,8 @@ mod updater;
 
 use platform::ProxyTestResult;
 use session_manager::{
-  ImportSyncBundleResponse, ManagerSnapshot, ScanQrResult, SessionManager, APP_TITLE,
+  ExportUsageJsonResponse, ImportSyncBundleResponse, ManagerSnapshot, ScanQrResult, SessionManager,
+  APP_TITLE,
 };
 use site_adapters::SiteAdaptersSnapshot;
 use storage::{
@@ -286,6 +287,17 @@ async fn export_sync_bundle(
     return Err("仅账号管理页可以导出同步备份".to_string());
   }
   mgr.export_sync_bundle(&app, passphrase).await
+}
+
+#[tauri::command]
+async fn export_usage_json(
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+) -> Result<ExportUsageJsonResponse, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以导出使用数据".to_string());
+  }
+  mgr.export_usage_json().await
 }
 
 #[tauri::command]
@@ -849,6 +861,7 @@ pub fn run() {
       open_external_url,
       open_external_app,
       export_sync_bundle,
+      export_usage_json,
       import_sync_bundle,
       start_lan_sync_share,
       start_relay_sync_share,

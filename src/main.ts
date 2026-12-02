@@ -8,6 +8,7 @@ import type {
   ExternalAgentKind,
   ExternalAgentRecord,
   ExportSyncBundleResponse,
+  ExportUsageJsonResponse,
   GroupChatMessage,
   GroupChatRecord,
   GroupMemberRole,
@@ -125,6 +126,8 @@ type ModalMode =
       fileExportPassDraft: string;
       fileExportResult?: ExportSyncBundleResponse | null;
       fileExportBusy?: boolean;
+      usageExportResult?: ExportUsageJsonResponse | null;
+      usageExportBusy?: boolean;
       fileImportJsonDraft: string;
       fileImportFileName?: string;
       fileImportPassDraft: string;
@@ -1611,11 +1614,13 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         modal.lanPullBusy ||
         modal.lanScanBusy ||
         modal.fileExportBusy ||
+        modal.usageExportBusy ||
         modal.fileImportBusy
     );
     const shareInfo = modal.lanShareInfo;
     const isRelayActive = shareInfo?.mode === "relay";
     const exportRes = modal.fileExportResult;
+    const usageRes = modal.usageExportResult;
     const summary = modal.importSummary;
     const tabBody =
       modal.tab === "lan"
@@ -1699,6 +1704,24 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                 ${exportRes.downloadId != null ? `<button id="sync-file-reveal-btn" class="mini-btn" type="button">打开文件位置</button>` : ""}
                 <button id="sync-file-download-btn" class="mini-btn" type="button">保存 .maam 文件</button>
                 <button id="sync-file-copy-btn" class="mini-btn" type="button">复制密文</button>
+              </div>
+            `
+                : ""
+            }
+          </div>
+          <div class="sync-section">
+            <div class="sync-section-title">导出使用数据（diehao-usage.json）</div>
+            <div class="modal-hint">用途：把每个 Muse 账号的实时额度与邀请码导出来给淑婷分身读。内容已脱敏（邮箱只留指纹与打码），不含 Cookie 与口令。导出后把文件发给 Muse，分身那边读到就自动显示。</div>
+            <div class="sync-inline-row">
+              <sakuga-button class="btn-compact" id="sync-usage-export-btn" type="button" ${busyAny ? "disabled" : ""}>${modal.usageExportBusy ? "导出中..." : "导出使用数据"}</sakuga-button>
+            </div>
+            ${
+              usageRes
+                ? `
+              <div class="modal-hint">已导出 ${usageRes.accountCount} 个账号（${escapeHtml(usageRes.updatedAt)}）。</div>
+              <div class="sync-ops-row">
+                <button id="sync-usage-download-btn" class="mini-btn" type="button">保存 diehao-usage.json</button>
+                <button id="sync-usage-copy-btn" class="mini-btn" type="button">复制内容</button>
               </div>
             `
                 : ""
@@ -4614,6 +4637,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       lanPullPassDraft: "",
       fileExportPassDraft: "",
       fileExportResult: null,
+      usageExportResult: null,
       fileImportJsonDraft: "",
       fileImportPassDraft: "",
       importSummary: null,
@@ -4652,6 +4676,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       modal.lanPullBusy ||
       modal.lanScanBusy ||
       modal.fileExportBusy ||
+      modal.usageExportBusy ||
       modal.fileImportBusy
     ) {
       return;
@@ -4929,6 +4954,54 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       cur.copyHint = "已复制密文备份内容";
     } catch {
       cur.copyHint = "复制失败，请点击保存 .maam 文件";
+    }
+    render();
+  });
+
+  document.querySelector("#sync-usage-export-btn")?.addEventListener("click", async () => {
+    const cur = modal;
+    if (cur.kind !== "sync" || cur.usageExportBusy) return;
+    cur.usageExportBusy = true;
+    cur.error = undefined;
+    cur.copyHint = undefined;
+    render();
+    try {
+      const res = await invoke<ExportUsageJsonResponse>("export_usage_json", {});
+      if (modal === cur) {
+        cur.usageExportResult = res;
+      }
+    } catch (err) {
+      if (modal === cur) cur.error = String(err);
+    } finally {
+      if (modal === cur) {
+        cur.usageExportBusy = false;
+        render();
+      }
+    }
+  });
+
+  document.querySelector("#sync-usage-download-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "sync" || !modal.usageExportResult) return;
+    const res = modal.usageExportResult;
+    const blob = new Blob([res.usageJson], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = res.filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+
+  document.querySelector("#sync-usage-copy-btn")?.addEventListener("click", async () => {
+    const cur = modal;
+    if (cur.kind !== "sync" || !cur.usageExportResult) return;
+    try {
+      await navigator.clipboard.writeText(cur.usageExportResult.usageJson);
+      cur.copyHint = "已复制使用数据";
+    } catch {
+      cur.copyHint = "复制失败，请点击保存 diehao-usage.json";
     }
     render();
   });
