@@ -2462,6 +2462,27 @@ fn build_group_send_js(adapter: &SiteAdapterConfig, job_id: &str, prompt_text: &
       if (/^\/blocked\b/.test(path) || (/(?:^|\n)\s*(?:出错了|Something went wrong|Application Error|应用出错)\s*(?:\n|$)/.test(bodyTxt) && hasRetryBtn)) {
         return JSON.stringify({ ok: false, status: 'page_error', error: '该账号页面出错，请检查代理或清理重登' });
       }
+      // 0.2.26：未登录首页——页上无输入框，但有可见的登录/注册入口按钮或链接，
+      // 说明登录态已失效（登录表单藏在按钮后面，hasLoginForm 扫不到）。
+      // 只扫按钮/链接元素，不扫正文，避免聊天记录里的文字误触发。
+      const loginCta = Array.from(document.querySelectorAll('button, a, [role="button"]')).some((el) => {
+        if (!isVisibleEl(el, 16, 12)) return false;
+        const label = ((el.innerText || el.getAttribute('aria-label') || '') + '').trim();
+        if (/^(Log out|退出)/i.test(label)) return false;
+        if (/^(Log in|Sign in|Sign up|Get started|Continue with|登录|注册|开始使用)/i.test(label)) return true;
+        const href = (el.getAttribute('href') || '').toLowerCase();
+        return /\/(login|signin|signup|auth|register)\b/.test(href);
+      });
+      if (loginCta) {
+        return JSON.stringify({ ok: false, status: 'logged_out', error: '该账号登录态已失效，请前往重新登录' });
+      }
+      // 0.2.26：空白页——正文去空白后几乎为空，且页上一个可见按钮/链接都没有，
+      // 页面根本没加载出内容（网络/渲染失败），不是没登录也不是没输入框。
+      const pageTextLen = bodyTxt.replace(/\s+/g, '').length;
+      const hasAnyCta = Array.from(document.querySelectorAll('button, a, [role="button"]')).some((el) => isVisibleEl(el, 16, 12));
+      if (pageTextLen < 10 && !hasAnyCta) {
+        return JSON.stringify({ ok: false, status: 'page_error', error: '该账号页面未加载出内容，请检查网络后重试' });
+      }
       if (host.includes('hark.com')) {
         const tabs = Array.from(document.querySelectorAll('button, a, [role="tab"]'));
         for (const tb of tabs) {
