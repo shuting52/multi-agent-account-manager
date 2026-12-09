@@ -331,6 +331,9 @@ function modalOverlayClass(): string {
 const groupDrafts: Record<string, string> = {};
 const groupTargets: Record<string, AccountKey[]> = {};
 const groupAutoChannels: Record<string, string[]> = {};
+// 0.2.27：正在引用回复的那条消息（按群记），发送成功后清空。
+const groupReplyTo: Record<string, { seq: number; senderName: string; snippet: string } | null> =
+  {};
 let newTopicConfirmGroupId: string | null = null;
 const groupScrollOffsets: Record<string, number> = {};
 let groupScrolledToBottom = true;
@@ -3052,6 +3055,24 @@ function renderGroupMiddleContent(state: ManagerSnapshot, provider: ProviderInfo
             const isStreaming = g.messages.some(
               (m) => m.status === "queued" || m.status === "sending" || m.status === "streaming"
             );
+            // 0.2.27：未读数 = 上次已读之后的新成员回复（用户自己发的和系统消息不算）；
+            // lastReadAtMs 为 0 表示没记过已读，不显示；正在看的群不显示。
+            const lastRead = g.lastReadAtMs ?? 0;
+            const unreadCount =
+              !active && lastRead > 0
+                ? g.messages.filter(
+                    (m) => m.role === "assistant" && m.createdAtMs > lastRead
+                  ).length
+                : 0;
+            const unreadErrCount =
+              !active && lastRead > 0
+                ? g.messages.filter(
+                    (m) =>
+                      m.role === "assistant" &&
+                      m.createdAtMs > lastRead &&
+                      (m.status === "error" || m.status === "needs_auth")
+                  ).length
+                : 0;
             const lastMsg = g.messages[g.messages.length - 1];
             const lastSenderName = lastMsg
               ? resolveGroupMessageSenderName(state, lastMsg)
@@ -3091,6 +3112,8 @@ function renderGroupMiddleContent(state: ManagerSnapshot, provider: ProviderInfo
                   <div class="group-row-top">
                     <span class="account-alias">${escapeHtml(g.name)}</span>
                     <span class="group-count-pill">${g.members.length}人</span>
+                    ${unreadCount > 0 ? `<span class="group-unread-badge" title="${unreadCount} 条未读">${unreadCount > 99 ? "99+" : unreadCount}</span>` : ""}
+                    ${unreadErrCount > 0 ? `<span class="group-unread-err" title="其中 ${unreadErrCount} 条未完成/待授权">${unreadErrCount}</span>` : ""}
                     ${hasNeedsAuth ? `<span class="quota-warning-badge low">待授权</span>` : isStreaming ? `<span class="loading-status-badge">回复中</span>` : ""}
                   </div>
                   <div class="group-row-preview">${escapeHtml(preview)}</div>
@@ -3274,6 +3297,24 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
     (activeGroup.sharedSkills ?? []).filter((s) => s.enabled).length;
   const canPinRound = Boolean(getLatestRoundCompletedReplies(state, activeGroup));
 
+  // 0.2.27：群内显示序号（新消息用后端分的 seq；老消息 seq 为 0 时按位置+1，
+  // 不回填不改旧数据）；引用块按显示序号找原消息。
+  const msgSeqOf = (msg: GroupChatMessage, idx: number): number =>
+    msg.seq && msg.seq > 0 ? msg.seq : idx + 1;
+  const msgByDisplaySeq = new Map<number, GroupChatMessage>();
+  activeGroup.messages.forEach((m, i) => {
+    msgByDisplaySeq.set(msgSeqOf(m, i), m);
+  });
+  const renderMsgQuote = (msg: GroupChatMessage): string => {
+    const targetSeq = msg.replyToSeq ?? 0;
+    if (!targetSeq) return "";
+    const target = msgByDisplaySeq.get(targetSeq);
+    if (!target) return "";
+    const targetName = resolveGroupMessageSenderName(state, target);
+    const snippet = target.content.trim().slice(0, 80) || "（无正文）";
+    return `<button class="group-msg-quote" data-quote-seq="${targetSeq}" type="button" title="点击定位到原消息 #${targetSeq}">&gt; ${escapeHtml(targetName)}：${escapeHtml(snippet)}</button>`;
+  };
+
   const msgsHtml =
     activeGroup.messages.length === 0
       ? `
@@ -3283,7 +3324,8 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
         </div>
       `
       : activeGroup.messages
-          .map((msg: GroupChatMessage) => {
+          .map((msg: GroupChatMessage, msgIdx: number) => {
+            const displaySeq = msgSeqOf(msg, msgIdx);
             if (msg.role === "user") {
               // 0.2.19：发给全体成员的广播在气泡上方标 @所有人（发给部分成员时沿用原来的 @名单）。
               const targetSummary =
@@ -3300,11 +3342,12 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                     ? `<div class="group-msg-targets">@所有人</div>`
                     : "";
               return `
-                <div class="group-msg user">
+                <div class="group-msg user" id="group-msg-seq-${displaySeq}">
                   <div class="group-bubble user">
+                    ${renderMsgQuote(msg)}
                     ${targetSummary}
                     <div class="group-msg-text">${renderMessageTextWithMentions(msg.content, memberAliases)}</div>
-                    <div class="group-msg-foot">${formatShortTime(msg.createdAtMs)} · 已转发</div>
+                    <div class="group-msg-foot"><button class="group-reply-btn" data-reply-msg-seq="${displaySeq}" type="button">回复</button><span>#${displaySeq} · ${formatShortTime(msg.createdAtMs)} · 已转发</span></div>
                     <div class="group-save-ctx-wrap">
                       <button class="group-pin-icon-btn" data-pin-msg-id="${escapeHtml(msg.id)}" data-tooltip="沉淀到共享上下文" aria-label="沉淀到共享上下文" type="button">${ICON_PIN}</button>
                     </div>
@@ -3336,6 +3379,26 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
             const stagePill = msg.stageLabel
               ? `<span class="group-stage-pill">${escapeHtml(msg.stageLabel)}</span>`
               : "";
+
+            // 0.2.27：角色标签（在共享上下文&技能里设过才显示）；@ 标记（本轮被点了名，非广播）。
+            const roleText = senderKey
+              ? (activeGroup.memberRoles ?? []).find((r) => sameAccountKey(r.member, senderKey))
+                  ?.role?.trim()
+              : "";
+            const rolePill = roleText
+              ? `<span class="group-role-pill" title="分工：${escapeHtml(roleText)}">${escapeHtml(roleText)}</span>`
+              : "";
+            const roundUserMsg = [...activeGroup.messages]
+              .slice(0, msgIdx)
+              .reverse()
+              .find((m) => m.role === "user");
+            const atPill =
+              roundUserMsg &&
+              senderKey &&
+              roundUserMsg.targets.some((t) => sameAccountKey(t, senderKey)) &&
+              roundUserMsg.targets.length < activeGroup.members.length
+                ? `<span class="group-at-pill" title="本轮被 @ 点名">@</span>`
+                : "";
 
             const bodyContent = msg.content.trim()
               ? `<div class="group-msg-text">${renderMessageTextWithMentions(msg.content, memberAliases)}</div>`
@@ -3390,7 +3453,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                   : "";
 
             return `
-              <div class="group-msg assistant">
+              <div class="group-msg assistant" id="group-msg-seq-${displaySeq}">
                 <button class="group-msg-avatar-btn" type="button" title="${meta?.isExternal ? `点击编辑「${escapeHtml(senderDisplayName)}」配置` : `点击切换到「${escapeHtml(senderDisplayName)}」原生会话页`}" ${jumpAttrs}>
                   ${renderMemberAvatarNode(state, meta?.acc, senderDisplayName, "", meta?.ext?.kind)}
                 </button>
@@ -3398,12 +3461,17 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                   <div class="group-msg-head">
                     <span class="group-msg-name">${escapeHtml(senderDisplayName)}</span>
                     ${meta ? `<span class="group-provider-tag">${escapeHtml(meta.providerShort)}</span>` : ""}
+                    ${rolePill}
                     ${msg.autoRoutedChannel ? `<span class="group-auto-pill" title="由渠道按剩余额度自动选号">自动选号</span>` : ""}
                     ${stagePill}
+                    ${atPill}
+                    <span class="group-msg-seq">#${displaySeq}</span>
                     <span class="group-msg-time">${formatShortTime(msg.createdAtMs)}</span>
                     ${statusPill}
+                    <button class="group-reply-btn" data-reply-msg-seq="${displaySeq}" type="button">回复</button>
                   </div>
                   <div class="group-bubble assistant ${msg.status === "needs_auth" ? "needs-auth" : msg.status === "error" ? "has-error" : ""}">
+                    ${renderMsgQuote(msg)}
                     ${bodyContent}
                     ${authCard}
                     ${pinHoverAction}
@@ -3474,18 +3542,13 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                     <span class="member-category-badge" title="${escapeHtml(cat.label)}" aria-label="${escapeHtml(cat.label)}">${renderCategoryIcon(state, cat)}</span>
                     ${cat.items
                       .map((m) => {
-                        const chipAttrs = m.isExternal
-                          ? `data-open-ext-agent-id="${escapeHtml(m.key.uuid)}"`
-                          : `data-jump-provider="${escapeHtml(m.key.providerId)}" data-jump-uuid="${escapeHtml(m.key.uuid)}"`;
-                        const chipTitle = m.isExternal
-                          ? `点击编辑「${escapeHtml(m.alias)}」直连配置`
-                          : m.hasBinding
-                            ? `已绑定群专属会话 · 点击进入「${escapeHtml(m.alias)}」(${escapeHtml(cat.label)}) 页面`
-                            : `点击进入「${escapeHtml(m.alias)}」(${escapeHtml(cat.label)}) 原生会话页`;
+                        // 0.2.27：点成员排里的成员是 @提及（把 @名字填进输入框），
+                        // 不再跳一对一页面；进一对一仍可点左侧「本群会话」成员行或回复卡头像。
+                        const chipTitle = `点击 @提及「${escapeHtml(m.alias)}」`;
                         return `
                           <button
                             class="group-member-chip ${m.isNeedsAuth ? "warn" : m.isBusy ? "busy" : m.loggedOut ? "offline" : m.warm ? "warm" : ""}"
-                            ${chipAttrs}
+                            data-mention-member="${escapeHtml(m.alias)}"
                             title="${chipTitle}"
                             type="button"
                           >
@@ -3578,6 +3641,12 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
       <div class="group-composer">
         <div id="group-target-hint" class="group-composer-hint">${escapeHtml(targetHint)}</div>
         ${composerActionsHtml}
+        ${(() => {
+          // 0.2.27：正在引用回复时，输入框上方显示引用条，发送后消失。
+          const rt = groupReplyTo[activeGroup.id];
+          if (!rt) return "";
+          return `<div class="group-reply-bar"><span class="group-reply-bar-label">引用回复</span><span class="group-reply-bar-text">&gt; ${escapeHtml(rt.senderName)}：${escapeHtml(rt.snippet)}</span><button class="group-reply-bar-cancel" data-cancel-reply type="button" title="取消引用">✕</button></div>`;
+        })()}
         <div class="group-input-wrap">
           <div id="group-mention-menu" class="group-mention-menu" hidden></div>
           <div class="group-input-row">
@@ -4258,6 +4327,75 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
+  // 0.2.27：点成员排里的成员，把 @名字填进输入框（光标处插入），不跳页。
+  document.querySelectorAll<HTMLElement>("[data-mention-member]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const gid = state.activeGroupId;
+      const alias = btn.dataset.mentionMember;
+      if (!gid || !alias) return;
+      const input = document.querySelector<HTMLTextAreaElement>("#group-chat-input");
+      if (!input) return;
+      const insert = `@${alias} `;
+      const start = input.selectionStart ?? input.value.length;
+      const end = input.selectionEnd ?? input.value.length;
+      const nextVal = input.value.slice(0, start) + insert + input.value.slice(end);
+      input.value = nextVal;
+      groupDrafts[gid] = nextVal;
+      input.focus();
+      const nextCursor = start + insert.length;
+      input.setSelectionRange(nextCursor, nextCursor);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  });
+
+  // 0.2.27：点某条消息的「回复」，记下它（发送时带 replyToSeq）。
+  document.querySelectorAll<HTMLElement>("[data-reply-msg-seq]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const gid = state.activeGroupId;
+      const seq = Number(btn.dataset.replyMsgSeq ?? "0");
+      if (!gid || !seq) return;
+      const group = state.groupChats.find((g) => g.id === gid);
+      if (!group) return;
+      const target = group.messages.find(
+        (m, i) => (m.seq && m.seq > 0 ? m.seq : i + 1) === seq
+      );
+      if (!target) return;
+      const senderName = resolveGroupMessageSenderName(state, target);
+      const snippet =
+        target.content.trim().slice(0, 80) ||
+        (target.status === "queued"
+          ? "排队等待回复…"
+          : target.status === "needs_auth"
+            ? "[待授权]"
+            : "（无正文）");
+      groupReplyTo[gid] = { seq, senderName, snippet };
+      rerenderPreservingScroll();
+      document.querySelector<HTMLTextAreaElement>("#group-chat-input")?.focus();
+    });
+  });
+
+  // 0.2.27：点引用行，定位到原消息。
+  document.querySelectorAll<HTMLElement>("[data-quote-seq]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const seq = btn.dataset.quoteSeq;
+      if (!seq) return;
+      const el = document.getElementById(`group-msg-seq-${seq}`);
+      if (!el) return;
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.classList.add("group-msg-flash");
+      window.setTimeout(() => el.classList.remove("group-msg-flash"), 1600);
+    });
+  });
+
+  // 0.2.27：取消引用回复。
+  document.querySelector("[data-cancel-reply]")?.addEventListener("click", () => {
+    const gid = state.activeGroupId;
+    if (!gid) return;
+    groupReplyTo[gid] = null;
+    rerenderPreservingScroll();
+    document.querySelector<HTMLTextAreaElement>("#group-chat-input")?.focus();
+  });
+
   const submitGroupMessage = async () => {
     const gid = state.activeGroupId;
     if (!gid || groupSending) return;
@@ -4300,7 +4438,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         content: raw,
         targetMembers: chosen.length > 0 ? chosen : null,
         autoChannels: chosenAutoChannels.length > 0 ? chosenAutoChannels : null,
+        // 0.2.27：引用回复的那条消息的 seq；没引用时传 null。
+        replyToSeq: groupReplyTo[gid]?.seq ?? null,
       });
+      if (ok) groupReplyTo[gid] = null;
     } finally {
       groupSending = false;
       if (!ok && !groupDrafts[gid]) {

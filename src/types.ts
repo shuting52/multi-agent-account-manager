@@ -159,6 +159,10 @@ export interface GroupChatMessage {
   stageLabel?: string | null;
   hopDepth?: number;
   autoRoutedChannel?: string | null;
+  /** 0.2.27：群内序号（从 1 起；老消息为 0，前端按位置+1 显示）。 */
+  seq?: number;
+  /** 0.2.27：引用回复的那条消息的 seq。 */
+  replyToSeq?: number | null;
 }
 
 export interface GroupChatRecord {
@@ -173,6 +177,10 @@ export interface GroupChatRecord {
   workflowMode?: GroupWorkflowMode;
   maxRelayHops?: number;
   threadBindings?: GroupThreadBinding[];
+  /** 0.2.27：群内下一条消息的序号。 */
+  nextSeq?: number;
+  /** 0.2.27：本群最后一次已读时间（毫秒），0 表示未记过已读、不显示未读数。 */
+  lastReadAtMs?: number;
 }
 
 export interface AccountPageError {

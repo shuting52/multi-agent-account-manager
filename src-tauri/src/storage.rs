@@ -266,6 +266,12 @@ pub struct GroupChatMessage {
   pub hop_depth: u8,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub auto_routed_channel: Option<String>,
+  // 0.2.27：群内序号（从 1 起，老消息为 0，前端按位置+1 显示）。
+  #[serde(default)]
+  pub seq: u64,
+  // 0.2.27：引用回复的那条消息的 seq。
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub reply_to_seq: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -291,6 +297,12 @@ pub struct GroupChatRecord {
   pub max_relay_hops: u8,
   #[serde(default)]
   pub thread_bindings: Vec<GroupThreadBinding>,
+  // 0.2.27：群内下一条消息的序号（从 1 起；老群为 0 时首次分配从现有消息数+1 起算）。
+  #[serde(default)]
+  pub next_seq: u64,
+  // 0.2.27：本群最后一次已读时间（毫秒），用于群列表未读数。
+  #[serde(default)]
+  pub last_read_at_ms: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -861,6 +873,16 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
             .and_then(|v| v.as_str())
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
+          // 0.2.27：老文件没有这两个字段时默认 0 / None，不置 dirty。
+          let seq = msg_obj
+            .get("seq")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+          let reply_to_seq = msg_obj
+            .get("replyToSeq")
+            .or_else(|| msg_obj.get("reply_to_seq"))
+            .and_then(|v| v.as_u64())
+            .filter(|n| *n > 0);
           messages.push(GroupChatMessage {
             id: msg_id,
             role,
@@ -874,6 +896,8 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
             stage_label,
             hop_depth,
             auto_routed_channel,
+            seq,
+            reply_to_seq,
           });
         }
       }
@@ -1054,6 +1078,19 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         }
       }
 
+      // 0.2.27：老文件没有这两个字段时默认 0，不置 dirty。
+      // next_seq 为 0 时运行期首次分配从现有消息数+1 起算；last_read_at_ms 为 0 时群列表不显示未读数。
+      let next_seq = item_obj
+        .get("nextSeq")
+        .or_else(|| item_obj.get("next_seq"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+      let last_read_at_ms = item_obj
+        .get("lastReadAtMs")
+        .or_else(|| item_obj.get("last_read_at_ms"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+
       group_chats.push(GroupChatRecord {
         id,
         name,
@@ -1066,6 +1103,8 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         workflow_mode,
         max_relay_hops,
         thread_bindings,
+        next_seq,
+        last_read_at_ms,
       });
     }
   }

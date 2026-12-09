@@ -6857,7 +6857,16 @@ impl SessionManager {
               existing.messages.push(msg);
             }
           }
+          // 0.2.27：合进来的消息可能自带序号，把计数器顶到最大序号之后，避免后续分配撞号。
+          let max_seq = existing.messages.iter().map(|m| m.seq).max().unwrap_or(0);
+          if existing.next_seq <= max_seq {
+            existing.next_seq = max_seq + 1;
+          }
         } else if !grp.members.is_empty() {
+          let max_seq = grp.messages.iter().map(|m| m.seq).max().unwrap_or(0);
+          if grp.next_seq <= max_seq {
+            grp.next_seq = max_seq + 1;
+          }
           locked.store.group_chats.push(grp);
           merged_groups += 1;
         }
@@ -10978,6 +10987,13 @@ impl SessionManager {
       self.hide_foreground_slot(app, next_seq, &mut locked).await;
       locked.notice = None;
       locked.active_group_id = resolved.as_ref().map(|g| g.id.clone());
+      // 0.2.27：打开某群聊页即记为已读（群列表未读数归零），存盘失败也不影响打开。
+      if let Some(gid) = locked.active_group_id.clone() {
+        if let Some(g) = locked.store.group_chats.iter_mut().find(|g| g.id == gid) {
+          g.last_read_at_ms = now_ms();
+        }
+        let _ = save_store_atomic(&locked.store_path, &locked.store);
+      }
       #[cfg(desktop)]
       Self::apply_desktop_layout_locked(app, &locked);
       (Self::snapshot_from_locked(&locked), resolved.map(|g| g.name))
@@ -11017,6 +11033,8 @@ impl SessionManager {
         workflow_mode: GroupWorkflowMode::Parallel,
         max_relay_hops: 2,
         thread_bindings: Vec::new(),
+        next_seq: 0,
+        last_read_at_ms: 0,
       };
       let new_id = record.id.clone();
       locked.store.group_chats.push(record);
@@ -11481,8 +11499,12 @@ impl SessionManager {
       .position(|g| g.id == group_id)
       .ok_or_else(|| "未找到对应的群聊".to_string())?;
     let prev = std::mem::take(&mut locked.store.group_chats[idx].messages);
+    // 0.2.27：记录清空后序号从头开始。
+    let prev_seq = locked.store.group_chats[idx].next_seq;
+    locked.store.group_chats[idx].next_seq = 0;
     if let Err(err) = save_store_atomic(&locked.store_path, &locked.store) {
       locked.store.group_chats[idx].messages = prev;
+      locked.store.group_chats[idx].next_seq = prev_seq;
       return Err(err);
     }
     #[cfg(desktop)]
@@ -11515,6 +11537,9 @@ impl SessionManager {
     let prev_msgs = std::mem::take(&mut locked.store.group_chats[idx].messages);
     let prev_bindings = std::mem::take(&mut locked.store.group_chats[idx].thread_bindings);
     let prev_ctx = locked.store.group_chats[idx].shared_context.clone();
+    // 0.2.27：新话题记录清空后序号从头开始。
+    let prev_seq = locked.store.group_chats[idx].next_seq;
+    locked.store.group_chats[idx].next_seq = 0;
     if !keep_shared_context {
       locked.store.group_chats[idx].shared_context.clear();
     }
@@ -11523,6 +11548,7 @@ impl SessionManager {
       g.messages = prev_msgs;
       g.thread_bindings = prev_bindings;
       g.shared_context = prev_ctx;
+      g.next_seq = prev_seq;
       return Err(err);
     }
     #[cfg(desktop)]
@@ -11780,9 +11806,8 @@ impl SessionManager {
       Vec::new()
     };
 
-    if has_inline_mentions && explicit_targets.is_empty() {
-      return Err("指定的 @成员当前未登录或不可用，请重新选择".to_string());
-    }
+    // 0.2.27：@ 的名字对不上可用成员时不报错，继续往下走、最终按 @所有人处理
+    //（显式目标为空且无自动渠道时，下面的分支会回落到全部可用成员）。
 
     let mut parsed_channels: Vec<ProviderId> = Vec::new();
     for raw_ch in auto_channels.unwrap_or_default() {
@@ -11839,6 +11864,18 @@ impl SessionManager {
     Ok(combined)
   }
 
+  // 0.2.27：群内消息序号分配。老群 next_seq 为 0 时从现有消息数+1 起算，
+  // 之后每次 +1；序号只增不减，消息被 120 条上限裁掉也不回退。
+  fn alloc_group_msg_seq_locked(locked: &mut InnerState, g_idx: usize) -> u64 {
+    let group = &mut locked.store.group_chats[g_idx];
+    if group.next_seq == 0 {
+      group.next_seq = group.messages.len() as u64 + 1;
+    }
+    let seq = group.next_seq;
+    group.next_seq = group.next_seq.saturating_add(1);
+    seq
+  }
+
   pub async fn send_group_message(
     self: &Arc<Self>,
     app: &AppHandle,
@@ -11846,6 +11883,7 @@ impl SessionManager {
     content: String,
     target_members: Option<Vec<AccountKey>>,
     auto_channels: Option<Vec<String>>,
+    reply_to_seq: Option<u64>,
   ) -> Result<ManagerSnapshot, String> {
     {
       let trimmed = content.trim().to_string();
@@ -11888,6 +11926,8 @@ impl SessionManager {
         let user_id = Uuid::new_v4().hyphenated().to_string();
         let target_keys: Vec<AccountKey> =
           target_accounts.iter().map(|(k, _, _)| k.clone()).collect();
+        // 0.2.27：用户消息拿一个 seq；各成员回复占位符的 replyTo 都是它。
+        let user_seq = Self::alloc_group_msg_seq_locked(&mut locked, g_idx);
         locked.store.group_chats[g_idx].messages.push(GroupChatMessage {
           id: user_id.clone(),
           role: "user".to_string(),
@@ -11901,6 +11941,8 @@ impl SessionManager {
           stage_label: None,
           hop_depth: 0,
           auto_routed_channel: None,
+          seq: user_seq,
+          reply_to_seq,
         });
 
         let total_targets = target_accounts.len();
@@ -11918,6 +11960,7 @@ impl SessionManager {
             None
           };
           let reply_msg_id = Uuid::new_v4().hyphenated().to_string();
+          let reply_seq = Self::alloc_group_msg_seq_locked(&mut locked, g_idx);
           locked.store.group_chats[g_idx].messages.push(GroupChatMessage {
             id: reply_msg_id.clone(),
             role: "assistant".to_string(),
@@ -11931,6 +11974,8 @@ impl SessionManager {
             stage_label: stage_label.clone(),
             hop_depth: 0,
             auto_routed_channel: auto_ch.as_ref().map(|p| p.as_str().to_string()),
+            seq: reply_seq,
+            reply_to_seq: Some(user_seq),
           });
           jobs.push((offset, member_key, reply_msg_id, stage_label, auto_ch));
         }
@@ -15646,11 +15691,19 @@ impl SessionManager {
       let relay_prompt = format!(
         "请接力回应上一跳「{speaker_alias}」的协作结果：\n{snippet}"
       );
+      // 0.2.27：下一跳回复的 replyTo 是刚完成这一跳消息的 seq。
+      let trigger_seq = locked.store.group_chats[g_idx]
+        .messages
+        .iter()
+        .find(|m| m.id == msg_id)
+        .map(|m| m.seq)
+        .filter(|s| *s > 0);
       let mut spawned = Vec::with_capacity(next_targets.len());
       for (offset, target_key) in next_targets.into_iter().enumerate() {
         let alias = Self::resolve_member_alias_locked(&locked, &target_key)
           .unwrap_or_else(|| target_key.uuid.chars().take(6).collect());
         let reply_msg_id = Uuid::new_v4().hyphenated().to_string();
+        let reply_seq = Self::alloc_group_msg_seq_locked(&mut locked, g_idx);
         locked.store.group_chats[g_idx].messages.push(GroupChatMessage {
           id: reply_msg_id.clone(),
           role: "assistant".to_string(),
@@ -15664,6 +15717,8 @@ impl SessionManager {
           stage_label: Some(stage_label.clone()),
           hop_depth: next_hop,
           auto_routed_channel: None,
+          seq: reply_seq,
+          reply_to_seq: trigger_seq,
         });
         spawned.push((target_key, reply_msg_id, relay_prompt.clone(), next_visited.clone()));
       }
@@ -15987,6 +16042,8 @@ mod tests {
       workflow_mode: GroupWorkflowMode::Parallel,
       max_relay_hops: 2,
       thread_bindings: Vec::new(),
+      next_seq: 5,
+      last_read_at_ms: 0,
       messages: vec![
         GroupChatMessage {
           id: "msg-old-removed".to_string(),
@@ -16001,6 +16058,8 @@ mod tests {
           stage_label: None,
           hop_depth: 0,
           auto_routed_channel: None,
+          seq: 1,
+          reply_to_seq: None,
         },
         GroupChatMessage {
           id: "msg-u-1".to_string(),
@@ -16015,6 +16074,8 @@ mod tests {
           stage_label: None,
           hop_depth: 0,
           auto_routed_channel: None,
+          seq: 2,
+          reply_to_seq: None,
         },
         GroupChatMessage {
           id: "msg-a-1".to_string(),
@@ -16029,6 +16090,8 @@ mod tests {
           stage_label: None,
           hop_depth: 0,
           auto_routed_channel: None,
+          seq: 3,
+          reply_to_seq: Some(2),
         },
         GroupChatMessage {
           id: "msg-a-2".to_string(),
@@ -16043,6 +16106,8 @@ mod tests {
           stage_label: None,
           hop_depth: 0,
           auto_routed_channel: None,
+          seq: 4,
+          reply_to_seq: Some(2),
         },
       ],
     };
@@ -16274,6 +16339,8 @@ mod tests {
           thread_url: "https://muse.ai/c/bound-1".to_string(),
           updated_at_ms: 1,
         }],
+        next_seq: 0,
+        last_read_at_ms: 0,
       });
     }
 
@@ -16430,6 +16497,8 @@ mod tests {
       workflow_mode: GroupWorkflowMode::Parallel,
       max_relay_hops: 2,
       thread_bindings: Vec::new(),
+      next_seq: 0,
+      last_read_at_ms: 0,
     });
     let eligible = SessionManager::collect_group_eligible_members_locked(&locked, 0);
 
@@ -16555,6 +16624,8 @@ mod tests {
       workflow_mode: GroupWorkflowMode::Parallel,
       max_relay_hops: 2,
       thread_bindings: Vec::new(),
+      next_seq: 0,
+      last_read_at_ms: 0,
     });
     let eligible = SessionManager::collect_group_eligible_members_locked(&locked, 0);
 
@@ -16682,6 +16753,8 @@ mod tests {
         workflow_mode: GroupWorkflowMode::Parallel,
         max_relay_hops: 2,
         thread_bindings: vec![],
+        next_seq: 0,
+        last_read_at_ms: 0,
       }],
       external_agents: Vec::new(),
       settings: AppSettings::default(),
