@@ -88,6 +88,10 @@ class AccountWebActivity : AppCompatActivity() {
     private var keepWebViewAlive: Boolean = false
     private var committedAuthority: String? = null
     private var popupWebView: WebView? = null
+    // 0.2.28：弹窗里的第三方登录是否已回跳到平台自己域名（登录完成）。弹窗与
+    // 主 WebView 共用同一 Profile，Cookie 已互通；为 true 时弹窗关闭后刷新
+    // 主 WebView，让主页面直接显示已登录态，不用手动点刷新。
+    private var popupReachedProviderOrigin: Boolean = false
     private var mainInputEnabled: Boolean = false
     private var popupInputEnabled: Boolean = false
     private var closingFromManager: Boolean = false
@@ -2003,6 +2007,8 @@ class AccountWebActivity : AppCompatActivity() {
         spec: AndroidAccountSessionSpec,
         resultMsg: Message,
     ): Boolean {
+        // 0.2.28：新弹窗开始时清掉上一轮的回跳标记，免得旧标记让这次关闭时误刷新。
+        popupReachedProviderOrigin = false
         val popup = WebView(this)
         try {
             WebViewCompat.setProfile(popup, spec.uuid)
@@ -2077,6 +2083,14 @@ class AccountWebActivity : AppCompatActivity() {
                     return
                 }
                 val host = uri.host ?: ""
+                // 0.2.28：弹窗回跳到平台自己域名，说明第三方登录已完成并带回了
+                // 会话；记下来，弹窗关闭时刷新主 WebView。
+                val entryHost = runCatching { Uri.parse(spec.entryUrl).host }.getOrNull()
+                if (entryHost != null &&
+                    AccountSessionCoordinator.hostMatchesAllowed(uri, listOf(entryHost))
+                ) {
+                    popupReachedProviderOrigin = true
+                }
                 popupDomainLabel.text = "认证域名 · $host"
                 popupOverlayRoot.visibility = View.VISIBLE
                 view.visibility = View.VISIBLE
@@ -2334,6 +2348,12 @@ class AccountWebActivity : AppCompatActivity() {
         popup?.setDownloadListener(null)
         popup?.removeJavascriptInterface(ANDROID_DOWNLOAD_BRIDGE_NAME)
         popup?.destroy()
+        // 0.2.28：弹窗里走完了第三方登录（已回跳平台域名），关闭时刷新主
+        // WebView，让登录态立刻生效；弹窗被拦截/出错时不刷新。
+        if (popupReachedProviderOrigin) {
+            popupReachedProviderOrigin = false
+            mainWebView?.reload()
+        }
     }
 
     private fun releaseSessionViews(keepPage: Boolean = false) {
@@ -2462,6 +2482,14 @@ class AccountWebActivity : AppCompatActivity() {
         }
         if (AccountSessionCoordinator.isGoogleOAuthHost(uri) && !spec.allowedHosts.any { it == "*" }) {
             if (isPopup) destroyPopupWebView()
+            // 0.2.28：拦截只发事件给 Rust，提示只落在管理页的 notice 里；用户正看
+            // 着账号页（原生 Activity 盖在上面），看不到那条提示。在这里也弹一个
+            // Toast，让点谷歌登录的人当场知道为什么登不进去、该改用什么方式登录。
+            Toast.makeText(
+                this,
+                "Google 登录需用系统浏览器，应用内打不开；请用邮箱/手机号登录，或在账号设置里用「导入 Cookie」载入登录态",
+                Toast.LENGTH_LONG,
+            ).show()
             AccountSessionCoordinator.emitExternalAuthUnavailable(
                 spec.switchSeq,
                 spec.viewInstanceId,

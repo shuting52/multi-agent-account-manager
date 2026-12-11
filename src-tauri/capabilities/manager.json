@@ -53,6 +53,10 @@
     "allow-start-relay-sync-share",
     "allow-stop-lan-sync-share",
     "allow-pull-lan-sync-share",
-    "allow-scan-sync-qr-code"
+    "allow-scan-sync-qr-code",
+    "allow-open-external-app",
+    "allow-export-usage-json",
+    "allow-check-install-permission",
+    "allow-open-install-permission-settings"
   ]
 }

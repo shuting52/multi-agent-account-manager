@@ -277,6 +277,10 @@ pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
         "manuscdn.com".to_string(),
         "appleid.apple.com".to_string(),
         "idmsa.apple.com".to_string(),
+        // 0.2.28：微软登录（登录页上的 Microsoft 按钮）：授权页与个人账号登录页，
+        // 之前不在表里，点按钮后导航直接被拦，等于按钮失灵。
+        "login.microsoftonline.com".to_string(),
+        "login.live.com".to_string(),
       ],
     },
     ProviderSpec {
@@ -424,6 +428,10 @@ pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
         "workbuddy.ai".to_string(),
         "wx.qq.com".to_string(),
         "ssl.ptlogin2.qq.com".to_string(),
+        // 0.2.28：微信扫码登录（登录页上的微信按钮，走 open.weixin.qq.com 的
+        // 二维码页）与 QQ 登录授权页，之前不在表里，点按钮后导航直接被拦。
+        "open.weixin.qq.com".to_string(),
+        "graph.qq.com".to_string(),
       ],
     },
     ProviderSpec {
@@ -473,6 +481,10 @@ pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
         "chat.deepseek.com".to_string(),
         "deepseek.com".to_string(),
         "api.deepseek.com".to_string(),
+        // 0.2.28：Apple 登录（登录页上的 Apple 按钮）：授权页与账号管理页，
+        // 之前不在表里，点按钮后导航直接被拦，等于按钮失灵。
+        "appleid.apple.com".to_string(),
+        "idmsa.apple.com".to_string(),
       ],
     },
   ]
