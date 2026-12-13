@@ -185,7 +185,7 @@ class AccountWebActivity : AppCompatActivity() {
                 if (window.__maamNetHooked) return;
                 window.__maamNetHooked = true;
                 const initHost = (location.hostname || '').toLowerCase();
-                const isPrimaryHost = initHost === 'muse.ai' || initHost.endsWith('.muse.ai') || initHost === 'app.hark.com' || initHost.endsWith('.hark.com') || initHost === 'cue.im' || initHost.endsWith('.cue.im') || initHost === 'manus.im' || initHost.endsWith('.manus.im') || initHost === 'doubao.com' || initHost.endsWith('.doubao.com');
+                const isPrimaryHost = initHost === 'muse.ai' || initHost.endsWith('.muse.ai') || initHost === 'app.hark.com' || initHost.endsWith('.hark.com') || initHost === 'cue.im' || initHost.endsWith('.cue.im') || initHost === 'manus.im' || initHost.endsWith('.manus.im') || initHost === 'doubao.com' || initHost.endsWith('.doubao.com') || initHost === 'chatgpt.com' || initHost.endsWith('.chatgpt.com') || initHost === 'claude.ai' || initHost.endsWith('.claude.ai') || initHost === 'dola.com' || initHost.endsWith('.dola.com') || initHost === 'dola.ai' || initHost.endsWith('.dola.ai') || initHost === 'workbuddy.cn' || initHost.endsWith('.workbuddy.cn') || initHost === 'workbuddy.ai' || initHost.endsWith('.workbuddy.ai') || initHost === 'wabi.ai' || initHost.endsWith('.wabi.ai') || initHost === 'deepseek.com' || initHost.endsWith('.deepseek.com') || initHost === 'jianying.com' || initHost.endsWith('.jianying.com');
                 const setQuota = (text, pct) => {
                   if (!text) return;
                   const cleanPct = typeof pct === 'number' && Number.isFinite(pct)
@@ -698,7 +698,7 @@ class AccountWebActivity : AppCompatActivity() {
                 const customBase = isCustom ? baseDomain(customHost) : '';
                 const isPrimary = isCustom
                   ? (matchesDomain(host, customHost) || matchesDomain(host, customBase))
-                  : (host === 'muse.ai' || host.endsWith('.muse.ai') || host === 'app.hark.com' || host.endsWith('.hark.com') || host === 'cue.im' || host.endsWith('.cue.im') || host === 'manus.im' || host.endsWith('.manus.im') || host === 'doubao.com' || host.endsWith('.doubao.com'));
+                  : (host === 'muse.ai' || host.endsWith('.muse.ai') || host === 'app.hark.com' || host.endsWith('.hark.com') || host === 'cue.im' || host.endsWith('.cue.im') || host === 'manus.im' || host.endsWith('.manus.im') || host === 'doubao.com' || host.endsWith('.doubao.com') || host === 'chatgpt.com' || host.endsWith('.chatgpt.com') || host === 'claude.ai' || host.endsWith('.claude.ai') || host === 'dola.com' || host.endsWith('.dola.com') || host === 'dola.ai' || host.endsWith('.dola.ai') || host === 'workbuddy.cn' || host.endsWith('.workbuddy.cn') || host === 'workbuddy.ai' || host.endsWith('.workbuddy.ai') || host === 'wabi.ai' || host.endsWith('.wabi.ai') || host === 'deepseek.com' || host.endsWith('.deepseek.com') || host === 'jianying.com' || host.endsWith('.jianying.com'));
                 const isExternalLoginHost =
                   host === 'meta.com' || host.endsWith('.meta.com') ||
                   host === 'facebook.com' || host.endsWith('.facebook.com') ||
@@ -734,7 +734,7 @@ class AccountWebActivity : AppCompatActivity() {
                   }
                   return false;
                 };
-                const hasChatComposer = Array.from(document.querySelectorAll('textarea, [contenteditable="true"]')).some((el) => {
+                const hasChatComposer = Array.from(document.querySelectorAll('textarea, [contenteditable="true"], [contenteditable="plaintext-only"]')).some((el) => {
                   if (el.disabled || el.readOnly) return false;
                   const r = el.getBoundingClientRect();
                   return r.width > 120 && r.height > 20;

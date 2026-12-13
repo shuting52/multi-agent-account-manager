@@ -1926,7 +1926,17 @@ const IDENTITY_PROBE_JS: &str = r#"(() => {
       host === 'app.hark.com' || host.endsWith('.hark.com') ||
       host === 'cue.im' || host.endsWith('.cue.im') ||
       host === 'manus.im' || host.endsWith('.manus.im') ||
-      host === 'doubao.com' || host.endsWith('.doubao.com');
+      host === 'doubao.com' || host.endsWith('.doubao.com') ||
+      // Stage 2b：8 个独有平台的主机也认探针，否则探针永远返回 loading。
+      host === 'chatgpt.com' || host.endsWith('.chatgpt.com') ||
+      host === 'claude.ai' || host.endsWith('.claude.ai') ||
+      host === 'dola.com' || host.endsWith('.dola.com') ||
+      host === 'dola.ai' || host.endsWith('.dola.ai') ||
+      host === 'workbuddy.cn' || host.endsWith('.workbuddy.cn') ||
+      host === 'workbuddy.ai' || host.endsWith('.workbuddy.ai') ||
+      host === 'wabi.ai' || host.endsWith('.wabi.ai') ||
+      host === 'deepseek.com' || host.endsWith('.deepseek.com') ||
+      host === 'jianying.com' || host.endsWith('.jianying.com');
     const isMetaAccountCenter = host === 'accountscenter.meta.com';
     const isExternalLoginHost =
       host === 'meta.com' || host.endsWith('.meta.com') ||
@@ -1996,7 +2006,7 @@ const IDENTITY_PROBE_JS: &str = r#"(() => {
     };
     const activeEl = document.activeElement;
     const hasFocusedInput = Boolean(activeEl && activeEl.tagName === 'INPUT' && !activeEl.disabled && !activeEl.readOnly);
-    const hasChatComposer = Array.from(document.querySelectorAll('textarea, [contenteditable="true"]')).some((el) => {
+    const hasChatComposer = Array.from(document.querySelectorAll('textarea, [contenteditable="true"], [contenteditable="plaintext-only"]')).some((el) => {
       if (el.disabled || el.readOnly) return false;
       const r = el.getBoundingClientRect();
       return r.width > 120 && r.height > 20;
@@ -3088,7 +3098,7 @@ fn build_group_send_js(adapter: &SiteAdapterConfig, job_id: &str, prompt_text: &
     }
 
     if (!composer) {
-      const rawComposers = Array.from(document.querySelectorAll('textarea, [contenteditable="true"], [role="textbox"]'));
+      const rawComposers = Array.from(document.querySelectorAll('textarea, [contenteditable="true"], [contenteditable="plaintext-only"], [role="textbox"]'));
       const candidates = rawComposers.filter((el) => isUsableComposer(el) && isVisibleEl(el, 100, 16));
       candidates.sort((a, b) => {
         const score = (el) => {
@@ -3115,6 +3125,26 @@ fn build_group_send_js(adapter: &SiteAdapterConfig, job_id: &str, prompt_text: &
       });
       if (/^\/blocked\b/.test(path) || (/(?:^|\n)\s*(?:出错了|Something went wrong|Application Error|应用出错)\s*(?:\n|$)/.test(bodyTxt) && hasRetryBtn)) {
         return JSON.stringify({ ok: false, status: 'page_error', error: '该账号页面出错，请检查代理或清理重登' });
+      }
+      // Stage 2b（源 main 0.2.26）：未登录首页——无输入框但有可见登录/注册入口，
+      // 说明登录态已失效（登录表单藏在按钮后面）。只扫按钮/链接，不扫正文防误触发。
+      const loginCta = Array.from(document.querySelectorAll('button, a, [role="button"]')).some((el) => {
+        if (!isVisibleEl(el, 16, 12)) return false;
+        const label = ((el.innerText || el.getAttribute('aria-label') || '') + '').trim();
+        if (/^(Log out|退出)/i.test(label)) return false;
+        if (/^(Log in|Sign in|Sign up|Get started|Continue with|登录|注册|开始使用)/i.test(label)) return true;
+        const href = (el.getAttribute('href') || '').toLowerCase();
+        return /\/(login|signin|signup|auth|register)\b/.test(href);
+      });
+      if (loginCta) {
+        return JSON.stringify({ ok: false, status: 'logged_out', error: '该账号登录态已失效，请前往重新登录' });
+      }
+      // Stage 2b（源 main 0.2.26）：空白页——正文几乎为空且无可见按钮/链接，
+      // 页面没加载出内容（网络/渲染失败），不是没登录也不是没输入框。
+      const pageTextLen = bodyTxt.replace(/\s+/g, '').length;
+      const hasAnyCta = Array.from(document.querySelectorAll('button, a, [role="button"]')).some((el) => isVisibleEl(el, 16, 12));
+      if (pageTextLen < 10 && !hasAnyCta) {
+        return JSON.stringify({ ok: false, status: 'page_error', error: '该账号页面未加载出内容，请检查网络后重试' });
       }
       if (host.includes('hark.com')) {
         const tabs = Array.from(document.querySelectorAll('button, a, [role="tab"]'));
@@ -24035,7 +24065,11 @@ impl SessionManager {
       let timezone = account.timezone.clone();
       let uuid = Uuid::parse_str(&key.uuid).map_err(|err| format!("非法 UUID: {err}"))?;
       let profile_dir = locked.app_data_dir.join("profiles").join(&key.uuid);
-      (proxy_url, timezone, uuid, profile_dir, pending_url.unwrap_or(spec.info.entry_url))
+      // Stage 2b（源 main 0.2.24）：打开账号页优先直接登录页，没有回落 entry_url；
+      // pending_url（指定打开地址）优先级最高，不受影响。
+      let entry_url_str = pending_url
+        .unwrap_or_else(|| spec.info.login_url.clone().unwrap_or(spec.info.entry_url));
+      (proxy_url, timezone, uuid, profile_dir, entry_url_str)
     };
     let uses_proxy = proxy_url.is_some();
 
@@ -24958,10 +24992,14 @@ impl SessionManager {
           return Ok(Self::snapshot_from_locked(&locked));
         }
       };
-      let target_entry_url = locked
-        .pending_open_urls
-        .remove(&key)
-        .unwrap_or_else(|| spec.info.entry_url.clone());
+      // Stage 2b（源 main 0.2.24）：同桌面端，优先直接登录页。
+      let target_entry_url = locked.pending_open_urls.remove(&key).unwrap_or_else(|| {
+        spec
+          .info
+          .login_url
+          .clone()
+          .unwrap_or_else(|| spec.info.entry_url.clone())
+      });
       locked.active_slot = Some(ActiveSessionSlot {
         account_key: key,
         view_instance_id,
@@ -29038,7 +29076,7 @@ impl SessionManager {
         .ok()
         .and_then(|u| u.host_str().map(|s| s.to_ascii_lowercase()))
         .unwrap_or_default();
-      let adapter = site_adapters::resolve_adapter_for_host(&app_data_dir, &host);
+      let adapter = site_adapters::resolve_adapter_for_provider(&app_data_dir, member_key.provider_id.as_str(), &host);
       let is_hark = host.contains("hark.com");
 
       let sync_js = build_group_sync_latest_js(&adapter, &raw_user_content);
@@ -29415,7 +29453,7 @@ impl SessionManager {
       return;
     };
     let cur_host = cur_url.host_str().unwrap_or("");
-    let adapter = site_adapters::resolve_adapter_for_host(&app_data_dir, cur_host);
+    let adapter = site_adapters::resolve_adapter_for_provider(&app_data_dir, member_key.provider_id.as_str(), cur_host);
     if adapter.thread_url_patterns.is_empty() {
       return;
     }
@@ -33860,7 +33898,11 @@ impl SessionManager {
           .to_string();
         let pre = url_opt.as_ref().map(Self::normalize_url_for_thread);
         (
-          site_adapters::resolve_adapter_for_host(&app_data_dir, &host),
+          site_adapters::resolve_adapter_for_provider(
+            &app_data_dir,
+            member_key.provider_id.as_str(),
+            &host,
+          ),
           pre,
         )
       };

@@ -61,6 +61,10 @@ pub fn builtin_site_adapters() -> Vec<SiteAdapterConfig> {
         "textarea[placeholder*=\"消息\"]",
         "textarea[placeholder*=\"message\" i]",
         "textarea",
+        "[contenteditable=\"plaintext-only\"]",
+        "[contenteditable=\"true\"]",
+        "div[role=\"textbox\"]",
+        "input[type=\"text\"]",
       ]),
       send_button_selectors: svec(&[
         "button[aria-label*=\"发送\"]",
@@ -79,7 +83,7 @@ pub fn builtin_site_adapters() -> Vec<SiteAdapterConfig> {
         "[data-testid*=\"assistant\" i]",
       ]),
       new_chat_selectors: Vec::new(),
-      new_chat_url: None,
+      new_chat_url: Some("https://muse.ai/".to_string()),
       thread_url_patterns: Vec::new(),
       transient_status_words: svec(&[
         "正在预热",
@@ -226,6 +230,317 @@ pub fn builtin_site_adapters() -> Vec<SiteAdapterConfig> {
       async_agent: true,
     },
     SiteAdapterConfig {
+      id: "chatgpt".to_string(),
+      name: "ChatGPT".to_string(),
+      host_patterns: svec(&["chatgpt.com", "*.chatgpt.com"]),
+      composer_selectors: svec(&[
+        "#prompt-textarea",
+        "textarea[placeholder*=\"Message\"]",
+        "textarea",
+        "[contenteditable=\"true\"]",
+      ]),
+      send_button_selectors: svec(&[
+        "button[data-testid=\"send-button\"]",
+        "button[aria-label*=\"Send\" i]",
+        "button[type=\"submit\"]",
+      ]),
+      stop_button_selectors: svec(&[
+        "button[data-testid=\"stop-button\"]",
+        "button[aria-label*=\"Stop\" i]",
+      ]),
+      message_list_selectors: svec(&["[data-testid=\"message-list\"]"]),
+      assistant_message_selectors: svec(&[
+        "[data-message-author-role=\"assistant\"]",
+        "[data-testid*=\"assistant\" i]",
+      ]),
+      new_chat_selectors: svec(&["button[aria-label*=\"New chat\" i]"]),
+      new_chat_url: Some("https://chatgpt.com/".to_string()),
+      thread_url_patterns: svec(&["/c/"]),
+      transient_status_words: svec(&[
+        "Thinking",
+        "Working",
+        "Generating",
+        "Searching",
+        "正在思考",
+        "正在生成",
+        "生成中",
+      ]),
+      chat_api_patterns: svec(&["/backend-api/", "/api/", "/conversation"]),
+      prefer_enter_submit: false,
+      async_agent: true,
+    },
+    SiteAdapterConfig {
+      id: "doubao".to_string(),
+      name: "豆包".to_string(),
+      host_patterns: svec(&["doubao.com", "*.doubao.com"]),
+      composer_selectors: svec(&[
+        "textarea[placeholder*=\"消息\"]",
+        "textarea",
+        "[contenteditable=\"true\"]",
+      ]),
+      send_button_selectors: svec(&[
+        "button[aria-label*=\"发送\"]",
+        "button[type=\"submit\"]",
+        "button[aria-label*=\"Send\" i]",
+      ]),
+      stop_button_selectors: svec(&[
+        "button[aria-label*=\"停止\"]",
+        "button[aria-label*=\"Stop\" i]",
+      ]),
+      message_list_selectors: svec(&["[data-testid=\"message-list\"]"]),
+      assistant_message_selectors: svec(&[
+        "[data-message-author-role=\"assistant\"]",
+        "[data-testid*=\"assistant\" i]",
+      ]),
+      new_chat_selectors: Vec::new(),
+      new_chat_url: Some("https://www.doubao.com/chat/".to_string()),
+      thread_url_patterns: svec(&["/chat/"]),
+      transient_status_words: svec(&[
+        "正在思考",
+        "思考中",
+        "正在生成",
+        "生成中",
+        "正在搜索",
+        "搜索中",
+        "Thinking",
+        "Generating",
+      ]),
+      chat_api_patterns: svec(&["/api/", "/chat", "/conversation"]),
+      prefer_enter_submit: false,
+      async_agent: true,
+    },
+    SiteAdapterConfig {
+      id: "jimeng".to_string(),
+      name: "即梦".to_string(),
+      host_patterns: svec(&["jimeng.jianying.com", "*.jianying.com"]),
+      composer_selectors: svec(&[
+        "textarea[placeholder*=\"消息\"]",
+        "textarea",
+        "[contenteditable=\"true\"]",
+      ]),
+      send_button_selectors: svec(&[
+        "button[aria-label*=\"发送\"]",
+        "button[type=\"submit\"]",
+        "button[aria-label*=\"Send\" i]",
+      ]),
+      stop_button_selectors: svec(&[
+        "button[aria-label*=\"停止\"]",
+        "button[aria-label*=\"Stop\" i]",
+      ]),
+      message_list_selectors: svec(&["[data-testid=\"message-list\"]"]),
+      assistant_message_selectors: svec(&[
+        "[data-message-author-role=\"assistant\"]",
+        "[data-testid*=\"assistant\" i]",
+      ]),
+      new_chat_selectors: Vec::new(),
+      new_chat_url: Some("https://jimeng.jianying.com/".to_string()),
+      thread_url_patterns: Vec::new(),
+      transient_status_words: svec(&[
+        "正在思考",
+        "思考中",
+        "正在生成",
+        "生成中",
+        "Thinking",
+        "Generating",
+      ]),
+      chat_api_patterns: svec(&["/api/", "/chat", "/conversation"]),
+      prefer_enter_submit: false,
+      async_agent: true,
+    },
+    SiteAdapterConfig {
+      id: "claude".to_string(),
+      name: "Claude".to_string(),
+      host_patterns: svec(&["claude.ai", "*.claude.ai"]),
+      composer_selectors: svec(&[
+        "[contenteditable=\"true\"]",
+        "textarea[placeholder*=\"Message\"]",
+        "textarea",
+      ]),
+      send_button_selectors: svec(&[
+        "button[aria-label*=\"Send\" i]",
+        "button[type=\"submit\"]",
+      ]),
+      stop_button_selectors: svec(&[
+        "button[aria-label*=\"Stop\" i]",
+        "button[aria-label*=\"停止\"]",
+      ]),
+      message_list_selectors: svec(&["[data-testid=\"message-list\"]"]),
+      assistant_message_selectors: svec(&[
+        "[data-message-author-role=\"assistant\"]",
+        "[data-testid*=\"assistant\" i]",
+      ]),
+      new_chat_selectors: svec(&["button[aria-label*=\"New chat\" i]"]),
+      new_chat_url: Some("https://claude.ai/new".to_string()),
+      thread_url_patterns: svec(&["/chat/"]),
+      transient_status_words: svec(&[
+        "Thinking",
+        "Working",
+        "Generating",
+        "Searching",
+        "正在思考",
+        "正在生成",
+        "生成中",
+      ]),
+      chat_api_patterns: svec(&["/api/", "/chat", "/conversation", "/completion"]),
+      prefer_enter_submit: false,
+      async_agent: true,
+    },
+    SiteAdapterConfig {
+      id: "dola".to_string(),
+      name: "Dola".to_string(),
+      host_patterns: svec(&["dola.ai", "*.dola.ai"]),
+      composer_selectors: svec(&[
+        "textarea",
+        "[contenteditable=\"true\"]",
+        "[role=\"textbox\"]",
+      ]),
+      send_button_selectors: svec(&[
+        "button[aria-label*=\"Send\" i]",
+        "button[aria-label*=\"发送\"]",
+        "button[type=\"submit\"]",
+      ]),
+      stop_button_selectors: svec(&[
+        "button[aria-label*=\"Stop\" i]",
+        "button[aria-label*=\"停止\"]",
+      ]),
+      message_list_selectors: svec(&["[data-testid=\"message-list\"]"]),
+      assistant_message_selectors: svec(&[
+        "[data-message-author-role=\"assistant\"]",
+        "[data-testid*=\"assistant\" i]",
+      ]),
+      new_chat_selectors: Vec::new(),
+      new_chat_url: Some("https://dola.ai/".to_string()),
+      thread_url_patterns: Vec::new(),
+      transient_status_words: svec(&[
+        "Thinking",
+        "Working",
+        "Generating",
+        "正在思考",
+        "正在生成",
+        "生成中",
+      ]),
+      chat_api_patterns: svec(&["/api/", "/chat", "/conversation"]),
+      prefer_enter_submit: false,
+      async_agent: true,
+    },
+    SiteAdapterConfig {
+      id: "workbuddy".to_string(),
+      name: "WorkBuddy".to_string(),
+      host_patterns: svec(&["workbuddy.cn", "*.workbuddy.cn", "workbuddy.ai", "*.workbuddy.ai"]),
+      composer_selectors: svec(&[
+        "textarea",
+        "[contenteditable=\"true\"]",
+        "[role=\"textbox\"]",
+      ]),
+      send_button_selectors: svec(&[
+        "button[aria-label*=\"发送\"]",
+        "button[aria-label*=\"Send\" i]",
+        "button[type=\"submit\"]",
+      ]),
+      stop_button_selectors: svec(&[
+        "button[aria-label*=\"停止\"]",
+        "button[aria-label*=\"Stop\" i]",
+      ]),
+      message_list_selectors: svec(&["[data-testid=\"message-list\"]"]),
+      assistant_message_selectors: svec(&[
+        "[data-message-author-role=\"assistant\"]",
+        "[data-testid*=\"assistant\" i]",
+      ]),
+      new_chat_selectors: Vec::new(),
+      new_chat_url: Some("https://www.workbuddy.cn/".to_string()),
+      thread_url_patterns: Vec::new(),
+      transient_status_words: svec(&[
+        "正在思考",
+        "思考中",
+        "正在生成",
+        "生成中",
+        "Thinking",
+        "Generating",
+      ]),
+      chat_api_patterns: svec(&["/api/", "/chat", "/conversation"]),
+      prefer_enter_submit: false,
+      async_agent: true,
+    },
+    SiteAdapterConfig {
+      id: "wabi".to_string(),
+      name: "Wabi".to_string(),
+      host_patterns: svec(&["wabi.ai", "*.wabi.ai"]),
+      composer_selectors: svec(&[
+        "textarea",
+        "[contenteditable=\"true\"]",
+        "[role=\"textbox\"]",
+      ]),
+      send_button_selectors: svec(&[
+        "button[aria-label*=\"Send\" i]",
+        "button[aria-label*=\"发送\"]",
+        "button[type=\"submit\"]",
+      ]),
+      stop_button_selectors: svec(&[
+        "button[aria-label*=\"Stop\" i]",
+        "button[aria-label*=\"停止\"]",
+      ]),
+      message_list_selectors: svec(&["[data-testid=\"message-list\"]"]),
+      assistant_message_selectors: svec(&[
+        "[data-message-author-role=\"assistant\"]",
+        "[data-testid*=\"assistant\" i]",
+      ]),
+      new_chat_selectors: Vec::new(),
+      new_chat_url: Some("https://wabi.ai/".to_string()),
+      thread_url_patterns: Vec::new(),
+      transient_status_words: svec(&[
+        "Thinking",
+        "Working",
+        "Generating",
+        "正在思考",
+        "正在生成",
+        "生成中",
+      ]),
+      chat_api_patterns: svec(&["/api/", "/chat", "/conversation"]),
+      prefer_enter_submit: false,
+      async_agent: true,
+    },
+    SiteAdapterConfig {
+      id: "deepseek".to_string(),
+      name: "DeepSeek".to_string(),
+      host_patterns: svec(&["chat.deepseek.com", "*.deepseek.com", "deepseek.com"]),
+      composer_selectors: svec(&[
+        "textarea[placeholder*=\"DeepSeek\"]",
+        "textarea[placeholder*=\"发消息\"]",
+        "textarea",
+        "[contenteditable=\"true\"]",
+      ]),
+      send_button_selectors: svec(&[
+        "button[aria-label*=\"发送\"]",
+        "button[aria-label*=\"Send\" i]",
+        "button[type=\"submit\"]",
+      ]),
+      stop_button_selectors: svec(&[
+        "button[aria-label*=\"停止\"]",
+        "button[aria-label*=\"Stop\" i]",
+      ]),
+      message_list_selectors: svec(&["[data-testid=\"message-list\"]"]),
+      assistant_message_selectors: svec(&[
+        "[data-message-author-role=\"assistant\"]",
+        "[data-testid*=\"assistant\" i]",
+      ]),
+      new_chat_selectors: Vec::new(),
+      new_chat_url: Some("https://chat.deepseek.com/".to_string()),
+      thread_url_patterns: svec(&["/chat/"]),
+      transient_status_words: svec(&[
+        "思考中",
+        "正在思考",
+        "正在生成",
+        "生成中",
+        "正在搜索",
+        "搜索中",
+        "Thinking",
+        "Generating",
+      ]),
+      chat_api_patterns: svec(&["/api/", "/chat"]),
+      prefer_enter_submit: false,
+      async_agent: true,
+    },
+    SiteAdapterConfig {
       id: "generic".to_string(),
       name: "通用适配兜底".to_string(),
       host_patterns: svec(&["*"]),
@@ -369,6 +684,20 @@ pub fn resolve_adapter_for_host(app_data_dir: &Path, host: &str) -> SiteAdapterC
     .into_iter()
     .find(|a| a.id == "generic")
     .unwrap_or_else(|| builtin_site_adapters().pop().expect("generic adapter"))
+}
+
+// Stage 2b：同域名多平台（chatgpt 与 dot 同为 chatgpt.com）时按 provider 优先选
+// 同名适配器，避免 ChatGPT 账号误用 Dot 的选择器；找不到再回落按 host 解析。
+pub fn resolve_adapter_for_provider(
+  app_data_dir: &Path,
+  provider_id: &str,
+  host: &str,
+) -> SiteAdapterConfig {
+  let adapters = load_effective_adapters(app_data_dir);
+  if let Some(adapter) = adapters.iter().find(|a| a.id == provider_id) {
+    return adapter.clone();
+  }
+  resolve_adapter_for_host(app_data_dir, host)
 }
 
 pub fn get_adapters_snapshot(app_data_dir: &Path) -> SiteAdaptersSnapshot {
