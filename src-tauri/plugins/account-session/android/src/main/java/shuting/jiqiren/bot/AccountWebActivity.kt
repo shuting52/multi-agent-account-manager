@@ -90,6 +90,8 @@ class AccountWebActivity : AppCompatActivity() {
 
     private var currentSpec: AndroidAccountSessionSpec? = null
     private var mainWebView: WebView? = null
+    // Stage 2b（源 main 0.2.8）：后台群聊回合不暂停 WebView 的 JS 定时器。
+    private var keepWebViewAlive: Boolean = false
     private var committedAuthority: String? = null
     private var popupWebView: WebView? = null
     private var mainInputEnabled: Boolean = false
@@ -1147,8 +1149,12 @@ class AccountWebActivity : AppCompatActivity() {
 
     override fun onPause() {
         stopIdentityProbeLoop()
-        mainWebView?.onPause()
-        popupWebView?.onPause()
+        // Stage 2b（源 main 0.2.8）：后台回合不暂停 WebView，否则成员页的 JS
+        // 定时器停掉，回合的发送/轮询/流式回复全断；前台页面照旧暂停。
+        if (!keepWebViewAlive) {
+            mainWebView?.onPause()
+            popupWebView?.onPause()
+        }
         super.onPause()
     }
 
@@ -1446,11 +1452,23 @@ class AccountWebActivity : AppCompatActivity() {
     }
 
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
+    /**
+     * Stage 2b（源 main）：在主 WebView 上执行 JS。必须在主线程调用。
+     * 有可用 WebView 时返回 true，原始回调结果（JSON 编码）交给 [callback]；
+     * 没有可用 WebView 时返回 false。供移动端群聊回合发送/轮询使用。
+     */
+    fun evaluateJavascriptOnMainWebView(script: String, callback: (String?) -> Unit): Boolean {
+        val view = mainWebView ?: return false
+        view.evaluateJavascript(script) { raw -> callback(raw) }
+        return true
+    }
+
     fun bindSessionSpec(spec: AndroidAccountSessionSpec) {
         releaseSessionViews(keepPage = true)
         if (!spec.proxyUrl.isNullOrBlank()) RecentAccountPages.discardAll()
 
         currentSpec = spec
+        keepWebViewAlive = spec.background
         activeSessionGeneration.incrementAndGet()
         mainInputEnabled = false
         backBtn.text = AccountSessionLanguage.text("← 账号", "← Accounts")
@@ -1580,6 +1598,11 @@ class AccountWebActivity : AppCompatActivity() {
 
                 override fun onPageFinished(view: WebView, url: String?) {
                     if (!ownsMainView(view, spec)) return
+                    // Stage 2b（源 main 0.2.9）：后台 WebView 不可见时
+                    // onPageCommitVisible 不触发，加载完成信号作为第二就绪信号。
+                    if (url != null && url != "about:blank") {
+                        AccountSessionCoordinator.emitPageLoadFinished(spec, url)
+                    }
                     val runnable = identityProbeRunnable
                     if (runnable != null && mainInputEnabled &&
                         lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&

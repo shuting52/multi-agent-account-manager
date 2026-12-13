@@ -20,6 +20,8 @@ data class AndroidAccountSessionSpec(
     val switchSeq: Long,
     val viewInstanceId: Long,
     val isColdStart: Boolean,
+    // Stage 2b（源 main 0.2.8）：群聊回合后台打开成员会话，不抢前台。
+    val background: Boolean = false,
 )
 
 object AccountSessionCoordinator {
@@ -99,6 +101,12 @@ object AccountSessionCoordinator {
         }
     }
 
+    fun currentActivity(): AccountWebActivity? {
+        synchronized(lock) {
+            return activityRef?.get()
+        }
+    }
+
     fun isCurrent(switchSeq: Long, viewInstanceId: Long): Boolean {
         synchronized(lock) {
             val cur = activeSpec ?: return false
@@ -172,6 +180,25 @@ object AccountSessionCoordinator {
 
         val obj = JSObject().apply {
             put("kind", "pageCommitVisible")
+            put("providerId", spec.providerId)
+            put("uuid", spec.uuid)
+            put("switchSeq", spec.switchSeq)
+            put("viewInstanceId", spec.viewInstanceId)
+            put("url", url)
+        }
+        ch.send(obj)
+    }
+
+    // Stage 2b（源 main 0.2.9）：与 emitPageCommitVisible 同构的第二就绪信号。
+    // 后台 WebView 不可见时 onPageCommitVisible 不触发，onPageFinished 兜底。
+    fun emitPageLoadFinished(spec: AndroidAccountSessionSpec, url: String) {
+        val ch = synchronized(lock) {
+            if (!isCurrent(spec.switchSeq, spec.viewInstanceId)) return
+            eventChannel
+        } ?: return
+
+        val obj = JSObject().apply {
+            put("kind", "pageLoadFinished")
             put("providerId", spec.providerId)
             put("uuid", spec.uuid)
             put("switchSeq", spec.switchSeq)

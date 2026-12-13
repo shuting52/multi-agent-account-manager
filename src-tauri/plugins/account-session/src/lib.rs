@@ -30,6 +30,10 @@ pub struct OpenMobileAccountPayload {
   pub switch_seq: u64,
   pub view_instance_id: u64,
   pub is_cold_start: bool,
+  // Stage 2b（源 main 0.2.8）：群聊回合在后台打开成员会话，用户不被拽进成员原生页；
+  // 前台切账号传 false，保持原行为。
+  #[serde(default)]
+  pub background: bool,
 }
 
 #[cfg(mobile)]
@@ -46,6 +50,16 @@ pub struct MobileCapabilitiesResponse {
 pub enum MobileSessionEvent {
   #[serde(rename_all = "camelCase")]
   PageCommitVisible {
+    provider_id: String,
+    uuid: String,
+    switch_seq: u64,
+    view_instance_id: u64,
+    url: String,
+  },
+  /// Stage 2b（源 main 0.2.9）：页面加载完成（WebViewClient.onPageFinished）。
+  /// 后台 WebView 不可见时 onPageCommitVisible 不触发，用它作为第二就绪信号。
+  #[serde(rename_all = "camelCase")]
+  PageLoadFinished {
     provider_id: String,
     uuid: String,
     switch_seq: u64,
@@ -197,6 +211,24 @@ pub async fn open_account_session(
     .run_mobile_plugin_async::<serde_json::Value>("openAccountSession", payload)
     .await
     .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+// Stage 2b（源 main）：在当前移动端账号会话 WebView 上执行 JS，返回原始结果字符串。
+#[cfg(mobile)]
+pub async fn eval_mobile_session_js(
+  app: &AppHandle,
+  uuid: &str,
+  script: &str,
+) -> Result<String, String> {
+  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
+  bridge
+    .0
+    .run_mobile_plugin_async::<String>(
+      "evaluateJavascript",
+      serde_json::json!({ "uuid": uuid, "script": script }),
+    )
+    .await
     .map_err(|e| e.to_string())
 }
 

@@ -8,6 +8,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PersistableBundle
 import android.os.SystemClock
 import android.provider.Settings
@@ -36,6 +38,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
@@ -100,6 +103,14 @@ class OpenSessionArgs {
     var switchSeq: Long = 0L
     var viewInstanceId: Long = 0L
     var isColdStart: Boolean = false
+    // Stage 2b（源 main 0.2.8）：群聊回合后台打开成员会话。
+    var background: Boolean = false
+}
+
+@InvokeArg
+class EvaluateJavascriptArgs {
+    var uuid: String = ""
+    var script: String = ""
 }
 
 @InvokeArg
@@ -313,6 +324,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                         switchSeq = args.switchSeq,
                         viewInstanceId = args.viewInstanceId,
                         isColdStart = args.isColdStart,
+                        background = args.background,
                     )
 
                     val existing = AccountSessionCoordinator.beginSession(spec)
@@ -328,6 +340,9 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                         }
                         activity.startActivity(intent)
                     }
+                    // Stage 2b（源 main 0.2.8）：后台回合不抢前台——成员页起来后
+                    // 延时把主 Activity 带回前台，成员 WebView 在后台继续跑回合。
+                    if (args.background) bringMainActivityToFrontDelayed()
                     invoke.resolve(JSObject())
                 } catch (t: Throwable) {
                     val detail = t.message ?: t.javaClass.simpleName
@@ -337,6 +352,83 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
         } catch (t: Throwable) {
             val detail = t.message ?: t.javaClass.simpleName
             invoke.reject(AccountSessionLanguage.text("打开账号会话失败: $detail", "Failed to open account session: $detail"))
+        }
+    }
+
+    // Stage 2b（源 main 0.2.8）：延时把主界面带回前台；REORDER_TO_FRONT 只复用
+    // 已存在的实例，不重建。失败时静默（用户仍可手动按返回回到群聊页）。
+    private fun bringMainActivityToFrontDelayed() {
+        Handler(Looper.getMainLooper()).postDelayed({
+            try {
+                val launchIntent = activity.packageManager
+                    .getLaunchIntentForPackage(activity.packageName)
+                    ?.apply { addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT) }
+                if (launchIntent != null) activity.startActivity(launchIntent)
+            } catch (_: Exception) {
+            }
+        }, 700)
+    }
+
+    // Stage 2b（源 main）：在当前账号会话 WebView 上执行 JS 并返回原始结果字符串，
+    // 供移动端群聊回合发送/轮询使用。30 秒超时，会话切换后结果作废。
+    @Command
+    fun evaluateJavascript(invoke: Invoke) {
+        val args = invoke.parseArgs(EvaluateJavascriptArgs::class.java)
+        activity.runOnUiThread {
+            val settled = AtomicBoolean(false)
+            val timeoutHandler = Handler(Looper.getMainLooper())
+            val timeoutRunnable = Runnable {
+                if (settled.compareAndSet(false, true)) {
+                    invoke.reject(AccountSessionLanguage.text("执行 JS 超时（30 秒），页面可能未响应", "JS execution timed out (30s); the page may not be responding"))
+                }
+            }
+            timeoutHandler.postDelayed(timeoutRunnable, 30_000L)
+
+            fun settleSuccess(raw: String) {
+                if (!settled.compareAndSet(false, true)) return
+                timeoutHandler.removeCallbacks(timeoutRunnable)
+                invoke.resolveObject(raw)
+            }
+
+            fun settleError(message: String) {
+                if (!settled.compareAndSet(false, true)) return
+                timeoutHandler.removeCallbacks(timeoutRunnable)
+                invoke.reject(message)
+            }
+
+            try {
+                if (!AccountSessionCoordinator.isUuidActive(args.uuid)) {
+                    settleError(AccountSessionLanguage.text("该账号的会话未打开或已切换，请先打开该账号", "This account session is not open or was switched; open the account first"))
+                    return@runOnUiThread
+                }
+                val target = AccountSessionCoordinator.currentActivity()
+                if (target == null) {
+                    settleError(AccountSessionLanguage.text("账号页面不可用，请先打开该账号", "Account page unavailable; open the account first"))
+                    return@runOnUiThread
+                }
+                val dispatched = target.evaluateJavascriptOnMainWebView(args.script) { raw ->
+                    activity.runOnUiThread {
+                        try {
+                            if (raw == null) {
+                                settleError(AccountSessionLanguage.text("JS 执行未返回结果（脚本错误或页面已销毁）", "JS returned no result (script error or page destroyed)"))
+                                return@runOnUiThread
+                            }
+                            if (!AccountSessionCoordinator.isUuidActive(args.uuid)) {
+                                settleError(AccountSessionLanguage.text("账号会话已切换", "Account session was switched"))
+                                return@runOnUiThread
+                            }
+                            settleSuccess(raw)
+                        } catch (t: Throwable) {
+                            settleError(t.message ?: AccountSessionLanguage.text("执行 JS 回调异常", "JS callback error"))
+                        }
+                    }
+                }
+                if (!dispatched) {
+                    settleError(AccountSessionLanguage.text("账号页面 WebView 不可用，请先打开该账号", "Account page WebView unavailable; open the account first"))
+                }
+            } catch (t: Throwable) {
+                settleError(t.message ?: AccountSessionLanguage.text("执行 JS 异常", "JS execution error"))
+            }
         }
     }
 

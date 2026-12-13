@@ -6,7 +6,6 @@ use crate::providers::{
   all_provider_infos, classify_top_level_url, is_verified_callback_origin, resolve_provider,
   NavigationDecision, ProviderId, ProviderInfo, ProviderSpec,
 };
-#[cfg(desktop)]
 use crate::site_adapters::SiteAdapterConfig;
 use crate::site_adapters::{self, SiteAdaptersSnapshot};
 use crate::storage::GroupChatMessage;
@@ -5512,6 +5511,9 @@ struct InnerState {
   lan_sync_cancel: Option<tokio::sync::oneshot::Sender<()>>,
   active_relay_drop: Option<crate::sync_bundle::ActiveRelayDrop>,
   pending_open_urls: HashMap<AccountKey, String>,
+  // Stage 2b：移动端 WebView 群聊回合全局串行锁（源 main）。
+  #[cfg_attr(desktop, allow(dead_code))]
+  mobile_group_turn_lock: Arc<tokio::sync::Mutex<()>>,
   protocol_capture_enabled: bool,
   self_hosted_sync_status: crate::self_hosted_sync::SelfHostedSyncStatus,
   remote_hosts: HashMap<String, crate::storage::RemoteHostPresence>,
@@ -6166,6 +6168,7 @@ impl SessionManager {
         lan_sync_cancel: None,
         active_relay_drop: None,
         pending_open_urls: HashMap::new(),
+        mobile_group_turn_lock: Arc::new(tokio::sync::Mutex::new(())),
         protocol_capture_enabled: false,
         self_hosted_sync_status: Default::default(),
         remote_hosts: HashMap::new(),
@@ -23180,7 +23183,7 @@ impl SessionManager {
       };
 
       self
-        .open_mobile_session(app, account_record, next_seq, view_instance_id, is_cold_start)
+        .open_mobile_session(app, account_record, next_seq, view_instance_id, is_cold_start, false)
         .await
     }
   }
@@ -24945,6 +24948,8 @@ impl SessionManager {
     expected_seq: u64,
     view_instance_id: u64,
     is_cold_start: bool,
+    // Stage 2b（源 main 0.2.8）：true = 群聊回合后台打开成员会话；false = 前台切账号。
+    background: bool,
   ) -> Result<ManagerSnapshot, String> {
     let caps = match crate::platform::mobile::check_capabilities(app).await {
       Ok(c) => c,
@@ -25027,6 +25032,7 @@ impl SessionManager {
       switch_seq: expected_seq,
       view_instance_id,
       is_cold_start,
+      background,
     };
 
     if let Err(err) = crate::platform::mobile::open_account_session(app, payload).await {
@@ -25246,6 +25252,37 @@ impl SessionManager {
     use crate::platform::mobile::MobileSessionEvent;
     match event {
       MobileSessionEvent::PageCommitVisible {
+        provider_id,
+        uuid,
+        switch_seq,
+        view_instance_id,
+        url,
+      } => {
+        let Some(pid) = ProviderId::parse(&provider_id) else {
+          return;
+        };
+        let Some(norm_uuid) = normalize_uuid(&uuid) else {
+          return;
+        };
+        let Ok(parsed_url) = Url::parse(&url) else {
+          return;
+        };
+        self
+          .commit_mobile_session(
+            app,
+            AccountKey {
+              provider_id: pid,
+              uuid: norm_uuid,
+            },
+            view_instance_id,
+            switch_seq,
+            parsed_url,
+          )
+          .await;
+      }
+      // Stage 2b（源 main 0.2.9）：与 PageCommitVisible 同等对待。后台 WebView
+      // 不可见时 onPageCommitVisible 不触发，onPageFinished 是第二就绪信号。
+      MobileSessionEvent::PageLoadFinished {
         provider_id,
         uuid,
         switch_seq,
@@ -33223,19 +33260,22 @@ impl SessionManager {
           }
           #[cfg(not(desktop))]
           {
-            let _ = (fallback_stage_instruction, attachment);
+            // Stage 2b：非协议平台（8 个独有平台等）回落移动端 WebView
+            // 串行自动化回合（源 main），不再直接报错。
             self
-              .update_group_message_state(
+              .execute_mobile_webview_member_turn(
                 app,
                 group_id,
+                member_key,
                 msg_id,
-                GroupReplyStatus::Error,
-                None,
-                Some(Some("移动端群聊仅支持协议直连成员（Muse / Hark / Cue / 小豆 / Dot）或 OpenAI API 成员，当前账号暂不支持移动端后台网页发送".to_string())),
-                true,
+                user_msg_id,
+                raw_user_content,
+                stage_instruction,
+                fallback_stage_instruction,
+                attachment,
+                hop_depth,
               )
-              .await;
-            None
+              .await
           }
         }
       }
@@ -34574,6 +34614,852 @@ impl SessionManager {
       .take(max_per_hop)
       .collect()
   }
+
+
+  #[cfg(not(desktop))]
+  async fn eval_mobile_json(app: &AppHandle, uuid: &str, js: &str) -> Option<serde_json::Value> {
+    // 桥接返回 WebView.evaluateJavascript 的原始结果字符串（JSON 编码）。
+    // 解析照抄桌面端 eval_json_callback：先按 JSON 字符串解析再解析成 Value，
+    // 失败再直接按 Value 解析；"null"/空当作 None。
+    let raw = crate::platform::mobile::eval_mobile_session_js(app, uuid, js)
+      .await
+      .ok()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "null" {
+      return None;
+    }
+    if let Ok(inner_json) = serde_json::from_str::<String>(&raw) {
+      if let Ok(val) = serde_json::from_str::<serde_json::Value>(&inner_json) {
+        return Some(val);
+      }
+    }
+    serde_json::from_str::<serde_json::Value>(&raw).ok()
+  }
+
+  #[cfg(not(desktop))]
+  async fn eval_mobile_page_state(app: &AppHandle, uuid: &str) -> Option<(String, bool)> {
+    let val = Self::eval_mobile_json(
+      app,
+      uuid,
+      "JSON.stringify({ href: window.location.href, ready: document.readyState })",
+    )
+    .await?;
+    let href = val
+      .get("href")
+      .and_then(|v| v.as_str())
+      .unwrap_or("")
+      .to_string();
+    if href.is_empty() {
+      return None;
+    }
+    let ready = val.get("ready").and_then(|v| v.as_str()) == Some("complete");
+    Some((href, ready))
+  }
+
+  #[cfg(not(desktop))]
+  async fn open_mobile_member_session(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    member_key: &AccountKey,
+    background: bool,
+  ) -> Result<(u64, u64, String), String> {
+    // 复用移动端切账号的流程：发新 switch_seq、分配 view_instance_id、
+    // 再调 open_mobile_session 打开该成员的独立会话。
+    // 0.2.12：background=true 时不再关掉当前前台会话——上轮成员 Activity
+    // 留在后台，插件侧 beginSession 找到存活 Activity 就 bindSessionSpec
+    // 换成员，不起新 Activity、不闪屏、不跳回群聊。
+    // 与 switch_account_internal 的移动端分支不同：不碰 active_group_id 与
+    // selected_provider_id（群聊回合不应把界面切出群聊）。
+    let switch_seq = self.current_seq.fetch_add(1, Ordering::SeqCst) + 1;
+    let view_instance_id = self.view_counter.fetch_add(1, Ordering::SeqCst);
+    let account = {
+      let mut locked = self.inner.lock().await;
+      if !locked.conflicts.is_empty() {
+        return Err("存在 UUID 归属冲突，已停留在管理页".to_string());
+      }
+      // Stage 2b 适配：按 base key 查账号（复合 key 如 Cue 角色也能落到真账号）。
+      let Some(acc) = Self::find_group_member_account_locked(&locked, member_key).cloned()
+      else {
+        return Err("账号不存在或已被移除".to_string());
+      };
+      if acc.auth_state == AuthState::LoggedOut {
+        return Err("该账号当前处于未登录状态，请先前往登录".to_string());
+      }
+      // 0.2.12：background=true 的群聊回合不再每轮关掉成员页。
+      // 上轮成员 Activity 留在后台，下一个成员直接在同一个 Activity 里
+      // bindSessionSpec 换会话（插件侧 beginSession 找到存活 Activity 就
+      // 复用，不 startActivity），成员页全程不露面、不闪屏，也不再触发
+      // 700ms 带回前台的跳转。只清 Rust 侧状态，不调 close_active_session。
+      // background=false（前台回落）保持原样：要让用户看到成员页，必须
+      // 先关旧页再开新页，PageCommitVisible 也只在可见时才触发。
+      if background {
+        self.active_view_id.store(0, Ordering::SeqCst);
+        locked.active_slot.take();
+      } else {
+        self.hide_foreground_slot(app, switch_seq, &mut locked).await;
+      }
+      acc
+    };
+    // open_mobile_session 在插件侧失败时返回 Ok（带提示的快照）而非 Err，
+    // 以 active_slot 是否已换成目标会话为准再确认一次。
+    // 0.2.8：群聊回合 background=true，后台打开成员会话，不把用户拽进成员原生页。
+    // 0.2.9：background 由调用方 open_mobile_member_session_ready 决定，
+    // 后台打不开时改前台打开再由下一回合带回群聊。
+    let profile_uuid = account.uuid.clone();
+    self
+      .open_mobile_session(app, account, switch_seq, view_instance_id, false, background)
+      .await?;
+    let open_err = {
+      let locked = self.inner.lock().await;
+      if locked
+        .active_slot
+        .as_ref()
+        .map(|s| {
+          s.account_key == *member_key
+            && s.view_instance_id == view_instance_id
+            && s.switch_seq == switch_seq
+        })
+        .unwrap_or(false)
+      {
+        None
+      } else {
+        Some(
+          locked
+            .notice
+            .clone()
+            .unwrap_or_else(|| "打开成员会话失败，请切换至该账号页面确认状态".to_string()),
+        )
+      }
+    };
+    if let Some(err) = open_err {
+      return Err(err);
+    }
+    Ok((view_instance_id, switch_seq, profile_uuid))
+  }
+
+  /// 0.2.9：群聊回合的打开 + 等就绪，带前台回落。
+  /// 先后台打开并等 PageCommitVisible / PageLoadFinished；后台等不到
+  /// （WebView 不可见时 onPageCommitVisible 不触发）或打不开，就改前台
+  /// 打开再等一次。两次都失败才报「打开成员会话失败」，不直接让回合死掉。
+  /// 前台打开后用户会短暂看到成员原生页，下一回合把它带回群聊的方式：
+  /// 0.2.12 起后台回合复用同一个成员 Activity（不关不重开），只有前台
+  /// 回落仍是先关旧页再开新页，与 0.2.7 的行为一致。
+  #[cfg(not(desktop))]
+  // 0.2.11：单次后台打开（打开会话 + 等页面提交，各 50 秒超时）。
+  // 注意接收者必须是 &Arc<Self>：open_mobile_member_session 只认 Arc，&self 调不到它。
+  async fn open_mobile_member_session_background_once(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    member_key: &AccountKey,
+  ) -> Result<(u64, u64, String), String> {
+    let (view_instance_id, switch_seq, uuid) = self
+      .open_mobile_member_session(app, member_key, true)
+      .await?;
+    self
+      .wait_mobile_page_commit(member_key, switch_seq, view_instance_id)
+      .await?;
+    Ok((view_instance_id, switch_seq, uuid))
+  }
+
+  #[cfg(not(desktop))]
+  async fn open_mobile_member_session_ready(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    member_key: &AccountKey,
+  ) -> Result<(u64, u64, String), String> {
+    // 0.2.11：后台打开失败先在后台再试一次，两次都打不开才回落前台。
+    // 她手机 VPN 只有几 KB/s，单次后台打开经常 50 秒超时；多试一次能少弹前台。
+    let mut background_result = self
+      .open_mobile_member_session_background_once(app, member_key)
+      .await;
+    if background_result.is_err() {
+      background_result = self
+        .open_mobile_member_session_background_once(app, member_key)
+        .await;
+    }
+    match background_result {
+      Ok(ready) => Ok(ready),
+      Err(_background_err) => {
+        // 后台打不开：不直接报错，改前台打开再等一次。
+        let (view_instance_id, switch_seq, uuid) =
+          self.open_mobile_member_session(app, member_key, false).await?;
+        self
+          .wait_mobile_page_commit(member_key, switch_seq, view_instance_id)
+          .await?;
+        Ok((view_instance_id, switch_seq, uuid))
+      }
+    }
+  }
+
+  #[cfg(not(desktop))]
+  async fn wait_mobile_page_commit(
+    &self,
+    key: &AccountKey,
+    switch_seq: u64,
+    view_instance_id: u64,
+  ) -> Result<(), String> {
+    // 轮询 PageCommitVisible 处理里更新的状态：active_slot 换成目标会话且
+    // committed 置 true（commit_mobile_session 里做的）。与桌面端
+    // ensure_group_member_webview_ready 同款 200 次 × 250ms 超时。
+    // 不用新增 InnerState 字段：active_slot + committed 已够轮询。
+    for _ in 0..200 {
+      if self.current_seq.load(Ordering::SeqCst) != switch_seq {
+        return Err("会话已被切换，请重试".to_string());
+      }
+      {
+        let locked = self.inner.lock().await;
+        let ready = locked
+          .active_slot
+          .as_ref()
+          .map(|s| {
+            s.account_key == *key
+              && s.view_instance_id == view_instance_id
+              && s.switch_seq == switch_seq
+              && s.committed
+          })
+          .unwrap_or(false);
+        if ready {
+          return Ok(());
+        }
+        if locked.active_slot.is_none() {
+          return Err("打开成员会话失败，请切换至该账号页面确认状态".to_string());
+        }
+      }
+      tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    Err("成员页面加载超时，请切换至该账号页确认状态".to_string())
+  }
+
+  #[cfg(not(desktop))]
+  async fn wait_mobile_navigation_settled(
+    app: &AppHandle,
+    uuid: &str,
+    old_href_norm: &str,
+  ) -> Option<String> {
+    // 等线程跳转落地：readyState complete 且规范化后的地址已离开旧页。
+    // 最长 30 秒；超时后最后再读一次地址，只要已不在旧页就放行。
+    for _ in 0..120 {
+      tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+      if let Some((href, ready)) = Self::eval_mobile_page_state(app, uuid).await {
+        if ready {
+          if let Ok(url) = Url::parse(&href) {
+            if Self::normalize_url_for_thread(&url) != old_href_norm {
+              return Some(href);
+            }
+          }
+        }
+      }
+    }
+    if let Some((href, _)) = Self::eval_mobile_page_state(app, uuid).await {
+      if let Ok(url) = Url::parse(&href) {
+        if Self::normalize_url_for_thread(&url) != old_href_norm {
+          return Some(href);
+        }
+      }
+    }
+    None
+  }
+
+  #[cfg(not(desktop))]
+  async fn persist_mobile_thread_binding(
+    &self,
+    app: &AppHandle,
+    group_id: &str,
+    member_key: &AccountKey,
+    current_url: &str,
+    adapter: &SiteAdapterConfig,
+  ) {
+    // 与桌面端 persist_group_thread_binding 同款落盘逻辑，只是不依赖 Webview，
+    // 当前地址由调用方在回合结束时 eval 读回。
+    if adapter.thread_url_patterns.is_empty() {
+      return;
+    }
+    let matches_pat = adapter
+      .thread_url_patterns
+      .iter()
+      .any(|p| !p.is_empty() && current_url.contains(p.as_str()));
+    if !matches_pat {
+      return;
+    }
+    let Ok(cur_url) = Url::parse(current_url) else {
+      return;
+    };
+    let snap_opt = {
+      let mut locked = self.inner.lock().await;
+      let valid_url = resolve_provider(&member_key.provider_id).is_some_and(|spec| {
+        matches!(
+          classify_top_level_url(&spec, &cur_url, false),
+          NavigationDecision::AllowHttps
+        )
+      });
+      if !valid_url {
+        return;
+      }
+      let Some(g) = locked
+        .store
+        .group_chats
+        .iter_mut()
+        .find(|g| g.id == group_id)
+      else {
+        return;
+      };
+      if let Some(existing) = g
+        .thread_bindings
+        .iter_mut()
+        .find(|tb| &tb.member == member_key)
+      {
+        if existing.thread_url == current_url {
+          return;
+        }
+        existing.thread_url = current_url.to_string();
+        existing.updated_at_ms = now_ms();
+      } else {
+        g.thread_bindings.push(GroupThreadBinding {
+          member: member_key.clone(),
+          thread_url: current_url.to_string(),
+          updated_at_ms: now_ms(),
+        });
+      }
+      let _ = save_store_atomic(&locked.store_path, &locked.store);
+      Some(Self::snapshot_from_locked(&locked))
+    };
+    if let Some(snap) = snap_opt {
+      self.emit_snapshot(app, &snap);
+    }
+  }
+
+  #[cfg(not(desktop))]
+  #[allow(clippy::too_many_arguments)]
+  async fn execute_mobile_webview_member_turn(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    group_id: &str,
+    member_key: &AccountKey,
+    msg_id: &str,
+    user_msg_id: &str,
+    raw_user_content: &str,
+    stage_instruction: Option<&str>,
+    fallback_stage_instruction: Option<&str>,
+    attachment: Option<&GroupAttachment>,
+    hop_depth: u8,
+  ) -> Option<String> {
+    // Stage 2b：移动端 WebView 群聊走全局串行锁（源 main 串行老路；
+    // 并行池未搬，见汇报）。成员回合排队执行，不再直接报错。
+    let _serial_guard = {
+      let mobile_serial_lock = {
+        let locked = self.inner.lock().await;
+        Arc::clone(&locked.mobile_group_turn_lock)
+      };
+      mobile_serial_lock.lock_owned().await
+    };
+
+    if !self
+      .update_group_message_state(
+        app,
+        group_id,
+        msg_id,
+        GroupReplyStatus::Sending,
+        None,
+        Some(None),
+        false,
+      )
+      .await
+    {
+      return None;
+    }
+
+    // 0.2.9：打开 + 等就绪带前台回落（open_mobile_member_session_ready）。
+    let (view_instance_id, _switch_seq, uuid) =
+      match self.open_mobile_member_session_ready(app, member_key).await {
+        Ok(v) => v,
+        Err(err) => {
+          self
+            .update_group_message_state(
+              app,
+              group_id,
+              msg_id,
+              GroupReplyStatus::Error,
+              Some(String::new()),
+              Some(Some(err)),
+              true,
+            )
+            .await;
+          return None;
+        }
+      };
+
+    // 线程绑定：已有记录且与当前页不同时跳过去，重新等页面就绪；
+    // 没有记录就跳过这步，在当前会话里直接发。
+    let (app_data_dir, bound_url) = {
+      let locked = self.inner.lock().await;
+      let bound = locked
+        .store
+        .group_chats
+        .iter()
+        .find(|g| g.id == group_id)
+        .and_then(|g| g.thread_bindings.iter().find(|tb| &tb.member == member_key))
+        .map(|tb| tb.thread_url.clone());
+      (locked.app_data_dir.clone(), bound)
+    };
+    let mut current_url = Self::eval_mobile_page_state(app, &uuid)
+      .await
+      .map(|(href, _)| href)
+      .unwrap_or_default();
+    if let Some(bound_str) = bound_url {
+      if let (Ok(target_url), Some(spec)) = (
+        Url::parse(&bound_str),
+        resolve_provider(&member_key.provider_id),
+      ) {
+        let target_norm = Self::normalize_url_for_thread(&target_url);
+        let cur_norm = Url::parse(&current_url)
+          .map(|u| Self::normalize_url_for_thread(&u))
+          .unwrap_or_default();
+        if matches!(
+          classify_top_level_url(&spec, &target_url, false),
+          NavigationDecision::AllowHttps
+        ) && target_norm != cur_norm
+        {
+          let nav_js = format!(
+            "window.location.href = {}",
+            serde_json::to_string(&bound_str)
+              .unwrap_or_else(|_| format!("\"{bound_str}\""))
+          );
+          let _ = Self::eval_mobile_json(app, &uuid, &nav_js).await;
+          match Self::wait_mobile_navigation_settled(app, &uuid, &cur_norm).await {
+            Some(new_href) => current_url = new_href,
+            None => {
+              self
+                .update_group_message_state(
+                  app,
+                  group_id,
+                  msg_id,
+                  GroupReplyStatus::Error,
+                  Some(String::new()),
+                  Some(Some("成员会话页面跳转超时，请重试".to_string())),
+                  true,
+                )
+                .await;
+              return None;
+            }
+          }
+        }
+      }
+    }
+
+    let Some((_, _, prompt_text, fingerprint)) = self
+      .build_turn_prompt_for_member(
+        group_id,
+        member_key,
+        view_instance_id,
+        msg_id,
+        user_msg_id,
+        raw_user_content,
+        stage_instruction,
+        hop_depth,
+      )
+      .await
+    else {
+      return None;
+    };
+
+    // 附件：移动端没有 try_attach_file_in_webview，照桌面端附加失败的 fallback
+    // 走——有 fallback_stage_instruction 就用它重生成提示词再发。
+    let mut effective_prompt_text = prompt_text;
+    if attachment.is_some() {
+      if let Some(fb_stage) = fallback_stage_instruction {
+        if let Some((_, _, fb_prompt, _)) = self
+          .build_turn_prompt_for_member(
+            group_id,
+            member_key,
+            view_instance_id,
+            msg_id,
+            user_msg_id,
+            raw_user_content,
+            Some(fb_stage),
+            hop_depth,
+          )
+          .await
+        {
+          effective_prompt_text = fb_prompt;
+        }
+      }
+    }
+
+    let adapter = {
+      let host = Url::parse(&current_url)
+        .ok()
+        .and_then(|u| u.host_str().map(|s| s.to_ascii_lowercase()))
+        .filter(|h| !h.is_empty())
+        .or_else(|| {
+          resolve_provider(&member_key.provider_id)
+            .and_then(|s| Url::parse(&s.info.entry_url).ok())
+            .and_then(|u| u.host_str().map(|s| s.to_ascii_lowercase()))
+        })
+        .unwrap_or_default();
+      site_adapters::resolve_adapter_for_provider(&app_data_dir, member_key.provider_id.as_str(), &host)
+    };
+
+    // 0.2.11：与桌面端同款 reload 重试——轮询断线（或页面卡在发送中）时，第 0 轮先
+    // reload 页面再发一次；第 1 轮再失败才置 Error。之前移动端没有这段，断一次就报错。
+    let poll_js = build_group_poll_js(&adapter, msg_id);
+    for retry_round in 0..2usize {
+    // 发送：与桌面端同款，no_composer 时等一等重试，最多 24 次。
+    let send_js = build_group_send_js(&adapter, msg_id, &effective_prompt_text);
+    let mut send_res_opt = None;
+    let mut send_eval_misses = 0usize;
+    for attempt in 0..24 {
+      let send_res = match Self::eval_mobile_json(app, &uuid, &send_js).await {
+        Some(v) => {
+          send_eval_misses = 0;
+          v
+        }
+        None => {
+          send_eval_misses += 1;
+          if send_eval_misses >= 6 || attempt == 23 {
+            self
+              .update_group_message_state(
+                app,
+                group_id,
+                msg_id,
+                GroupReplyStatus::Error,
+                Some(String::new()),
+                Some(Some("无法向该账号页面注入消息脚本".to_string())),
+                true,
+              )
+              .await;
+            return None;
+          }
+          tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+          continue;
+        }
+      };
+      let ok = send_res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+      let status_str = send_res
+        .get("status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("error");
+      if ok || status_str != "no_composer" || attempt == 23 {
+        send_res_opt = Some(send_res);
+        break;
+      }
+      tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+    let send_res = send_res_opt?;
+
+    if !send_res
+      .get("ok")
+      .and_then(|v| v.as_bool())
+      .unwrap_or(false)
+    {
+      let status_str = send_res
+        .get("status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("error");
+      let err_msg = send_res
+        .get("error")
+        .and_then(|v| v.as_str())
+        .unwrap_or("向该账号发送消息失败")
+        .to_string();
+      let final_status = if status_str == "logged_out" || status_str == "needs_auth" {
+        self
+          .apply_logged_out_state(app, member_key.clone(), view_instance_id)
+          .await;
+        GroupReplyStatus::NeedsAuth
+      } else if status_str == "page_error" {
+        self
+          .apply_page_error_state(app, member_key.clone(), view_instance_id, err_msg.clone())
+          .await;
+        GroupReplyStatus::Error
+      } else {
+        GroupReplyStatus::Error
+      };
+      self
+        .update_group_message_state(
+          app,
+          group_id,
+          msg_id,
+          final_status,
+          Some(String::new()),
+          Some(Some(err_msg)),
+          true,
+        )
+        .await;
+      return None;
+    }
+
+    {
+      let mut locked = self.inner.lock().await;
+      locked.group_context_synced.insert(
+        (group_id.to_string(), member_key.clone()),
+        (view_instance_id, fingerprint),
+      );
+    }
+
+    if !self
+      .update_group_message_state(
+        app,
+        group_id,
+        msg_id,
+        GroupReplyStatus::Streaming,
+        Some(String::new()),
+        Some(None),
+        false,
+      )
+      .await
+    {
+      return None;
+    }
+
+    // 轮询：与桌面端同款，每 450ms 一次、最多 420 次，边收边推到群聊视图。
+    // hark 展开卡片是桌面端专属流程，移动端跳过。
+    let mut last_pushed_text = String::new();
+    let mut last_pushed_is_transient = false;
+    let mut poll_eval_misses = 0usize;
+    let mut trigger_reload_retry = false;
+    for _ in 0..420 {
+      tokio::time::sleep(std::time::Duration::from_millis(450)).await;
+      let res = match Self::eval_mobile_json(app, &uuid, &poll_js).await {
+        Some(v) => {
+          poll_eval_misses = 0;
+          v
+        }
+        None => {
+          poll_eval_misses += 1;
+          if poll_eval_misses < 6 {
+            continue;
+          }
+          if retry_round == 0 && last_pushed_text.is_empty() {
+            trigger_reload_retry = true;
+            break;
+          }
+          self
+            .update_group_message_state(
+              app,
+              group_id,
+              msg_id,
+              GroupReplyStatus::Error,
+              Some(if last_pushed_is_transient {
+                String::new()
+              } else {
+                last_pushed_text
+              }),
+              Some(Some("页面视图已关闭或刷新，连接中断".to_string())),
+              true,
+            )
+            .await;
+          return None;
+        }
+      };
+
+      let state = res.get("state").and_then(|v| v.as_str()).unwrap_or("streaming");
+      let is_transient = res
+        .get("transient")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+      let raw_text = res
+        .get("text")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+      let text = if is_transient {
+        raw_text
+      } else {
+        Self::clean_extracted_reply_text(&raw_text)
+      };
+      let err_opt = res
+        .get("error")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+      match state {
+        "stalled_retry" if retry_round == 0 => {
+          trigger_reload_retry = true;
+          break;
+        }
+        "stalled_retry" => {
+          self
+            .update_group_message_state(
+              app,
+              group_id,
+              msg_id,
+              GroupReplyStatus::Error,
+              Some(String::new()),
+              Some(Some(
+                "发送后页面仍在发送中未发出，请切换至该账号页面检查网络后重试".to_string(),
+              )),
+              true,
+            )
+            .await;
+          return None;
+        }
+        "done" => {
+          let final_text = if !text.is_empty() {
+            text
+          } else if !last_pushed_is_transient {
+            last_pushed_text
+          } else {
+            String::new()
+          };
+          self
+            .update_group_message_state(
+              app,
+              group_id,
+              msg_id,
+              GroupReplyStatus::Done,
+              Some(final_text.clone()),
+              Some(None),
+              true,
+            )
+            .await;
+          let done_url = Self::eval_mobile_page_state(app, &uuid)
+            .await
+            .map(|(h, _)| h)
+            .unwrap_or_else(|| current_url.clone());
+          self
+            .persist_mobile_thread_binding(app, group_id, member_key, &done_url, &adapter)
+            .await;
+          return Some(final_text);
+        }
+        "needs_auth" => {
+          let final_text = if !text.is_empty() {
+            text
+          } else if !last_pushed_is_transient {
+            last_pushed_text
+          } else {
+            String::new()
+          };
+          self
+            .update_group_message_state(
+              app,
+              group_id,
+              msg_id,
+              GroupReplyStatus::NeedsAuth,
+              Some(final_text),
+              Some(Some(
+                err_opt
+                  .unwrap_or_else(|| "检测到授权确认弹窗，请前往该账号页面点击允许".to_string()),
+              )),
+              true,
+            )
+            .await;
+          return None;
+        }
+        "error" => {
+          let final_text = if !text.is_empty() {
+            text
+          } else if !last_pushed_is_transient {
+            last_pushed_text
+          } else {
+            String::new()
+          };
+          self
+            .update_group_message_state(
+              app,
+              group_id,
+              msg_id,
+              GroupReplyStatus::Error,
+              Some(final_text),
+              Some(Some(err_opt.unwrap_or_else(|| "生成回复失败".to_string()))),
+              true,
+            )
+            .await;
+          return None;
+        }
+        _ => {
+          if !is_transient && !text.is_empty() && text != last_pushed_text {
+            last_pushed_text = text.clone();
+            last_pushed_is_transient = false;
+            if !self
+              .update_group_message_state(
+                app,
+                group_id,
+                msg_id,
+                GroupReplyStatus::Streaming,
+                Some(text),
+                None,
+                false,
+              )
+              .await
+            {
+              return None;
+            }
+          }
+        }
+      }
+    }
+
+    if trigger_reload_retry {
+      {
+        let mut locked = self.inner.lock().await;
+        locked
+          .group_context_synced
+          .remove(&(group_id.to_string(), member_key.clone()));
+      }
+      let _ = self
+        .update_group_message_state(
+          app,
+          group_id,
+          msg_id,
+          GroupReplyStatus::Sending,
+          Some(String::new()),
+          Some(None),
+          false,
+        )
+        .await;
+      // 页面已死或正在重载：再 reload 一次，等它落地（readyState complete，最长约 18 秒），
+      // 期间读不到页面状态是正常的，先等着；等不到也不报错，下一轮发送循环自己会判。
+      let _ = Self::eval_mobile_json(app, &uuid, "window.location.reload()").await;
+      for _ in 0..40 {
+        match Self::eval_mobile_page_state(app, &uuid).await {
+          Some((_, true)) => break,
+          _ => tokio::time::sleep(std::time::Duration::from_millis(450)).await,
+        }
+      }
+      tokio::time::sleep(std::time::Duration::from_millis(900)).await;
+      continue;
+    }
+
+    if !last_pushed_text.is_empty() && !last_pushed_is_transient {
+      let final_text = last_pushed_text;
+      self
+        .update_group_message_state(
+          app,
+          group_id,
+          msg_id,
+          GroupReplyStatus::Done,
+          Some(final_text.clone()),
+          Some(None),
+          true,
+        )
+        .await;
+      let done_url = Self::eval_mobile_page_state(app, &uuid)
+        .await
+        .map(|(h, _)| h)
+        .unwrap_or_else(|| current_url.clone());
+      self
+        .persist_mobile_thread_binding(app, group_id, member_key, &done_url, &adapter)
+        .await;
+      return Some(final_text);
+    }
+    break;
+    } // end retry_round
+
+    self
+      .update_group_message_state(
+        app,
+        group_id,
+        msg_id,
+        GroupReplyStatus::Error,
+        Some(String::new()),
+        Some(Some("等待回复超时，请切换至该账号页面查看详情".to_string())),
+        true,
+      )
+      .await;
+    None
+  }
+
 
   async fn run_group_review_pipeline(
     self: Arc<Self>,
