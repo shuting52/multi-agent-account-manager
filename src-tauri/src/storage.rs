@@ -649,6 +649,9 @@ pub struct QuotaDetail {
   pub extra_subtext: Option<String>,
   #[serde(default)]
   pub extra_used_percent: Option<u8>,
+  // 订阅接口的重置时间戳（ISO，如 2026-12-02T11:02:00Z），供 diehao-usage.json 的 resetIso。
+  #[serde(default)]
+  pub resets_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -753,6 +756,10 @@ pub struct AccountRecord {
   pub quota_percent: Option<u8>,
   #[serde(default)]
   pub quota_detail: Option<QuotaDetail>,
+  #[serde(default)]
+  pub invite_code: Option<String>,
+  #[serde(default)]
+  pub invite_remaining: Option<u32>,
   #[serde(default)]
   pub auth_state: AuthState,
   #[serde(default)]
@@ -1054,6 +1061,12 @@ pub struct GroupChatMessage {
   pub note_actions: Vec<AiNoteActionRecord>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub reply_to_id: Option<String>,
+  // 群内序号（从 1 起，老消息为 0，前端按位置+1 显示）。
+  #[serde(default)]
+  pub seq: u64,
+  // 引用回复的那条消息的 seq。
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub reply_to_seq: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1083,6 +1096,12 @@ pub struct GroupChatRecord {
   pub thread_bindings: Vec<GroupThreadBinding>,
   #[serde(default = "default_true")]
   pub cross_member_context: bool,
+  // 群内下一条消息的序号（从 1 起；老群为 0 时首次分配从现有消息数+1 起算）。
+  #[serde(default)]
+  pub next_seq: u64,
+  // 本群最后一次已读时间（毫秒），用于群列表未读数。
+  #[serde(default)]
+  pub last_read_at_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1619,6 +1638,18 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         .or_else(|| item_obj.get("auth_updated_at_ms"))
         .and_then(|v| v.as_u64())
         .unwrap_or(0);
+      // 邀请码与剩余次数：老文件没有时默认 None，不置 dirty。
+      let invite_code = item_obj
+        .get("inviteCode")
+        .or_else(|| item_obj.get("invite_code"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+      let invite_remaining = item_obj
+        .get("inviteRemaining")
+        .or_else(|| item_obj.get("invite_remaining"))
+        .and_then(|v| v.as_u64())
+        .map(|n| n.min(u32::MAX as u64) as u32);
 
       accounts.push(AccountRecord {
         provider_id,
@@ -1636,6 +1667,8 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         quota_text,
         quota_percent,
         quota_detail,
+        invite_code,
+        invite_remaining,
         auth_state,
         auth_updated_at_ms,
         cookie_expires_at_ms,
@@ -2450,6 +2483,16 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
             .and_then(|v| v.as_str())
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
+          // 老文件没有这两个字段时默认 0 / None，不置 dirty。
+          let seq = msg_obj
+            .get("seq")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+          let reply_to_seq = msg_obj
+            .get("replyToSeq")
+            .or_else(|| msg_obj.get("reply_to_seq"))
+            .and_then(|v| v.as_u64())
+            .filter(|n| *n > 0);
           let status = if status == GroupReplyStatus::WaitingApproval && pending_approval.is_none() {
             dirty = true;
             error.get_or_insert_with(|| "上次授权请求状态不完整".to_string());
@@ -2475,6 +2518,8 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
             remote_id,
             note_actions,
             reply_to_id,
+            seq,
+            reply_to_seq,
           });
         }
       }
@@ -2674,6 +2719,19 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
 
+      // 老文件没有这两个字段时默认 0，不置 dirty。
+      // next_seq 为 0 时运行期首次分配从现有消息数+1 起算；last_read_at_ms 为 0 时群列表不显示未读数。
+      let next_seq = item_obj
+        .get("nextSeq")
+        .or_else(|| item_obj.get("next_seq"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+      let last_read_at_ms = item_obj
+        .get("lastReadAtMs")
+        .or_else(|| item_obj.get("last_read_at_ms"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+
       group_chats.push(GroupChatRecord {
         id,
         name,
@@ -2688,6 +2746,8 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         commander,
         thread_bindings,
         cross_member_context,
+        next_seq,
+        last_read_at_ms,
       });
     }
   }

@@ -467,6 +467,7 @@ fn build_cue_quota(
           extra_value: None,
           extra_subtext: None,
           extra_used_percent: None,
+          resets_at: None,
         };
         return (Some(plan_value), if left_i <= 0 { Some(0) } else { None }, Some(detail));
       }
@@ -555,6 +556,7 @@ fn build_cue_quota(
       extra_value,
       extra_subtext: total.map(|t| format!("总可用 {} 积分", t.round() as i64)),
       extra_used_percent,
+      resets_at: None,
     };
     return (Some(plan_value), Some(rem_pct), Some(detail));
   }
@@ -585,6 +587,7 @@ fn build_cue_quota(
     extra_value: None,
     extra_subtext: None,
     extra_used_percent: None,
+    resets_at: None,
   };
   (Some(plan_value), rem_pct, Some(detail))
 }

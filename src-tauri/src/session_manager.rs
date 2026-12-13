@@ -8221,6 +8221,8 @@ impl SessionManager {
         lightweight_chat: provider_id.is_xiaodou() || provider_id.is_dot(),
         cue_agents: Vec::new(),
         active_cue_agent_uid: None,
+        invite_code: None,
+        invite_remaining: None,
       };
       if new_record.proxy_pool_id.is_some() {
         if let Ok(Some(eff)) = Self::resolve_account_effective_proxy(&locked.store, &new_record) {
@@ -11427,6 +11429,8 @@ impl SessionManager {
             remote_id: Some(m.id),
             note_actions: Vec::new(),
             reply_to_id: None,
+            seq: 0,
+            reply_to_seq: None,
           });
           dirty = true;
         }
@@ -14068,6 +14072,8 @@ impl SessionManager {
         remote_id: None,
         note_actions: Vec::new(),
         reply_to_id: None,
+        seq: 0,
+        reply_to_seq: None,
       };
       let assistant_id = Uuid::new_v4().hyphenated().to_string();
       let assistant_msg = GroupChatMessage {
@@ -14092,6 +14098,8 @@ impl SessionManager {
         remote_id: None,
         note_actions: Vec::new(),
         reply_to_id: None,
+        seq: 0,
+        reply_to_seq: None,
       };
 
       let pos = locked
@@ -17016,6 +17024,8 @@ impl SessionManager {
         remote_id: None,
         note_actions: Vec::new(),
         reply_to_id: None,
+        seq: 0,
+        reply_to_seq: None,
       };
       let (bound_thread_url, last_remote_event_id) = if chat.messages.iter().any(|m| m.id == assistant_msg_id) {
         chat.messages.push(new_msg);
@@ -17088,6 +17098,8 @@ impl SessionManager {
         remote_id: None,
         note_actions: Vec::new(),
         reply_to_id: None,
+        seq: 0,
+        reply_to_seq: None,
       });
       save_store_atomic(&locked.store_path, &locked.store).ok()?;
       (fid, Self::snapshot_from_locked(&locked))
@@ -17441,6 +17453,8 @@ impl SessionManager {
         remote_id: None,
         note_actions: Vec::new(),
         reply_to_id: None,
+        seq: 0,
+        reply_to_seq: None,
       };
       let (bound_thread_url, last_remote_event_id) =
         if chat.messages.iter().any(|m| m.id == assistant_msg_id) {
@@ -17543,6 +17557,8 @@ impl SessionManager {
         remote_id: None,
         note_actions: Vec::new(),
         reply_to_id: None,
+        seq: 0,
+        reply_to_seq: None,
       });
       save_store_atomic(&locked.store_path, &locked.store).ok()?;
       (fid, Self::snapshot_from_locked(&locked))
@@ -21620,6 +21636,8 @@ impl SessionManager {
                 remote_id: None,
                 note_actions: Vec::new(),
                 reply_to_id: None,
+                seq: 0,
+                reply_to_seq: None,
               };
               Self::spawn_self_hosted_event_push(
                 app,
@@ -21717,6 +21735,8 @@ impl SessionManager {
               remote_id: None,
               note_actions: Vec::new(),
               reply_to_id: None,
+              seq: 0,
+              reply_to_seq: None,
             };
             let assistant_msg = GroupChatMessage {
               id: assistant_msg_id.clone(),
@@ -21736,6 +21756,8 @@ impl SessionManager {
               remote_id: None,
               note_actions: Vec::new(),
               reply_to_id: None,
+              seq: 0,
+              reply_to_seq: None,
             };
             let msgs = &mut locked.store.cue_direct_chats[pos].messages;
             msgs.push(user_msg);
@@ -27184,6 +27206,8 @@ impl SessionManager {
         commander: None,
         thread_bindings: Vec::new(),
         cross_member_context: true,
+        next_seq: 0,
+        last_read_at_ms: 0,
       };
       let new_id = record.id.clone();
       let group_payload = Self::group_metadata_event_payload(&record);
@@ -28495,6 +28519,8 @@ impl SessionManager {
           remote_id: None,
           note_actions: Vec::new(),
           reply_to_id: valid_reply_to_id,
+          seq: 0,
+          reply_to_seq: None,
         };
         let sync_user_msg = Self::sanitize_sync_message_for_event(&user_msg);
         locked.store.group_chats[g_idx].messages.push(user_msg);
@@ -28534,6 +28560,8 @@ impl SessionManager {
             remote_id: None,
             note_actions: Vec::new(),
             reply_to_id: None,
+            seq: 0,
+            reply_to_seq: None,
           });
           jobs.push((offset, member_key, reply_msg_id, stage_label, auto_ch));
         }
@@ -31612,6 +31640,8 @@ impl SessionManager {
                   remote_id: Some(rid),
                   note_actions: Vec::new(),
                   reply_to_id: None,
+                  seq: 0,
+                  reply_to_seq: None,
                 };
                 if notify_info.is_none() {
                   let preview = Self::format_notification_preview(
@@ -31858,6 +31888,8 @@ impl SessionManager {
                   remote_id: Some(rid),
                   note_actions: Vec::new(),
                   reply_to_id: None,
+                  seq: 0,
+                  reply_to_seq: None,
                 };
                 push_events.push((
                   msg_id,
@@ -32119,6 +32151,8 @@ impl SessionManager {
                           remote_id: Some(m.id.clone()),
                           note_actions: Vec::new(),
                           reply_to_id: None,
+                          seq: 0,
+                          reply_to_seq: None,
                         });
                         mutated = true;
                       }
@@ -34771,6 +34805,8 @@ impl SessionManager {
           remote_id: None,
           note_actions: Vec::new(),
           reply_to_id: None,
+          seq: 0,
+          reply_to_seq: None,
         });
         spawned.push((target_key, reply_msg_id, relay_prompt.clone(), next_visited.clone()));
       }
@@ -34944,6 +34980,8 @@ impl SessionManager {
             remote_id: None,
             note_actions: Vec::new(),
             reply_to_id: None,
+            seq: 0,
+            reply_to_seq: None,
           });
           let inst = crate::group_orchestrator::build_worker_task_instruction(
             &commander_alias,
@@ -35071,6 +35109,8 @@ impl SessionManager {
           remote_id: None,
           note_actions: Vec::new(),
           reply_to_id: None,
+          seq: 0,
+          reply_to_seq: None,
         });
         if save_store_atomic(&locked.store_path, &locked.store).is_err() {
           return;
@@ -36291,6 +36331,8 @@ mod tests {
       lightweight_chat: false,
       cue_agents: Vec::new(),
       active_cue_agent_uid: None,
+      invite_code: None,
+      invite_remaining: None,
     }
   }
 
@@ -36626,6 +36668,8 @@ mod tests {
           remote_id: None,
           note_actions: Vec::new(),
           reply_to_id: None,
+          seq: 0,
+          reply_to_seq: None,
         },
         GroupChatMessage {
           id: "msg-u-1".to_string(),
@@ -36645,6 +36689,8 @@ mod tests {
           remote_id: None,
           note_actions: Vec::new(),
           reply_to_id: None,
+          seq: 0,
+          reply_to_seq: None,
         },
         GroupChatMessage {
           id: "msg-a-1".to_string(),
@@ -36664,6 +36710,8 @@ mod tests {
           remote_id: None,
           note_actions: Vec::new(),
           reply_to_id: None,
+          seq: 0,
+          reply_to_seq: None,
         },
         GroupChatMessage {
           id: "msg-a-2".to_string(),
@@ -36683,8 +36731,12 @@ mod tests {
           remote_id: None,
           note_actions: Vec::new(),
           reply_to_id: None,
+          seq: 0,
+          reply_to_seq: None,
         },
       ],
+      next_seq: 0,
+      last_read_at_ms: 0,
     };
 
     let initial = AccountsStoreFile {
@@ -36930,6 +36982,8 @@ mod tests {
           updated_at_ms: 1,
         }],
         cross_member_context: true,
+        next_seq: 0,
+        last_read_at_ms: 0,
       });
     }
 
@@ -36984,6 +37038,7 @@ mod tests {
       extra_value: None,
       extra_subtext: None,
       extra_used_percent: None,
+      resets_at: None,
     });
     let eval_healthy = evaluate_account_quota(&muse_healthy);
     assert!(!eval_healthy.depleted);
@@ -37005,6 +37060,7 @@ mod tests {
       extra_value: Some("剩余 70%".to_string()),
       extra_subtext: None,
       extra_used_percent: Some(30),
+      resets_at: None,
     });
     let eval_extra = evaluate_account_quota(&muse_using_extra);
     assert!(!eval_extra.depleted);
@@ -37025,6 +37081,7 @@ mod tests {
       extra_value: Some("已满".to_string()),
       extra_subtext: None,
       extra_used_percent: Some(100),
+      resets_at: None,
     });
     let eval_hark = evaluate_account_quota(&hark_monthly_full);
     assert!(eval_hark.depleted);
@@ -37088,6 +37145,8 @@ mod tests {
       commander: None,
       thread_bindings: Vec::new(),
       cross_member_context: true,
+      next_seq: 0,
+      last_read_at_ms: 0,
     });
     let eligible = SessionManager::collect_group_eligible_members_locked(&locked, 0);
 
@@ -37215,6 +37274,8 @@ mod tests {
       commander: None,
       thread_bindings: Vec::new(),
       cross_member_context: true,
+      next_seq: 0,
+      last_read_at_ms: 0,
     });
     let eligible = SessionManager::collect_group_eligible_members_locked(&locked, 0);
 
@@ -37344,6 +37405,8 @@ mod tests {
         commander: None,
         thread_bindings: vec![],
         cross_member_context: true,
+        next_seq: 0,
+        last_read_at_ms: 0,
       }],
       external_agents: Vec::new(),
       cue_direct_chats: Vec::new(),
@@ -37820,6 +37883,8 @@ mod tests {
       commander: Some(k_arch.clone()),
       thread_bindings: Vec::new(),
       cross_member_context: true,
+      next_seq: 0,
+      last_read_at_ms: 0,
     });
 
     let eligible = SessionManager::collect_group_eligible_members_locked(&locked, 0);
@@ -37913,6 +37978,8 @@ mod tests {
         remote_id: None,
         note_actions: all_actions,
         reply_to_id: None,
+        seq: 0,
+        reply_to_seq: None,
       }],
       shared_context: String::new(),
       shared_skills: Vec::new(),
@@ -37922,6 +37989,8 @@ mod tests {
       commander: None,
       thread_bindings: Vec::new(),
       cross_member_context: true,
+      next_seq: 0,
+      last_read_at_ms: 0,
     });
 
     // 撤销 append 恢复原文
@@ -38239,6 +38308,8 @@ mod tests {
           remote_id: None,
           note_actions: Vec::new(),
           reply_to_id: None,
+          seq: 0,
+          reply_to_seq: None,
         },
         GroupChatMessage {
           id: "m1-muse".to_string(),
@@ -38258,6 +38329,8 @@ mod tests {
           remote_id: None,
           note_actions: Vec::new(),
           reply_to_id: None,
+          seq: 0,
+          reply_to_seq: None,
         },
         GroupChatMessage {
           id: "m2-mail".to_string(),
@@ -38277,6 +38350,8 @@ mod tests {
           remote_id: None,
           note_actions: Vec::new(),
           reply_to_id: None,
+          seq: 0,
+          reply_to_seq: None,
         },
         GroupChatMessage {
           id: "u2-ask".to_string(),
@@ -38296,6 +38371,8 @@ mod tests {
           remote_id: None,
           note_actions: Vec::new(),
           reply_to_id: None,
+          seq: 0,
+          reply_to_seq: None,
         },
         GroupChatMessage {
           id: "a2-hark".to_string(),
@@ -38315,8 +38392,12 @@ mod tests {
           remote_id: None,
           note_actions: Vec::new(),
           reply_to_id: None,
+          seq: 0,
+          reply_to_seq: None,
         },
       ],
+      next_seq: 0,
+      last_read_at_ms: 0,
     };
 
     let initial = AccountsStoreFile {

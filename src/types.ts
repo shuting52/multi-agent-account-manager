@@ -17,6 +17,14 @@ export interface ProviderInfo {
   homepageUrl: string;
   callbackOrigins: string[];
   verifiedMethods: string[];
+  /** 直接登录页：新增/重新登录打开账号页时优先用它，没有就回落 entryUrl。 */
+  loginUrl?: string | null;
+  /** 登录方式：web（内嵌网页登录）或 app（没有网页版，只能打开手机 App，如 Wabi）。 */
+  loginKind?: string | null;
+  /** app 登录时要拉起的安卓包名（仅 loginKind === "app" 时有值）。 */
+  appPackage?: string | null;
+  /** app 登录时没装 App 就去的应用商店链接（仅 loginKind === "app" 时有值）。 */
+  storeUrl?: string | null;
   isCustom?: boolean;
 }
 
@@ -327,6 +335,8 @@ export interface QuotaDetail {
   extraValue: string | null;
   extraSubtext: string | null;
   extraUsedPercent: number | null;
+  /** 订阅接口的重置时间戳（ISO），供 diehao-usage.json 的 resetIso。 */
+  resetsAt?: string | null;
 }
 
 export interface SubscriptionNode {
@@ -379,6 +389,8 @@ export interface AccountRecord {
   quotaText: string | null;
   quotaPercent: number | null;
   quotaDetail: QuotaDetail | null;
+  inviteCode?: string | null;
+  inviteRemaining?: number | null;
   authState: AuthState;
   cookieExpiresAtMs: number | null;
   cookieSessionOnly: boolean;
@@ -564,6 +576,10 @@ export interface GroupChatMessage {
   pendingApproval?: DirectApprovalRequest | null;
   noteActions?: AiNoteActionRecord[];
   replyToId?: string | null;
+  /** 群内序号（从 1 起；老消息为 0，前端按位置+1 显示）。 */
+  seq?: number;
+  /** 引用回复的那条消息的 seq。 */
+  replyToSeq?: number | null;
 }
 
 export interface GroupChatRecord {
@@ -580,6 +596,10 @@ export interface GroupChatRecord {
   commander?: AccountKey | null;
   threadBindings?: GroupThreadBinding[];
   crossMemberContext?: boolean;
+  /** 群内下一条消息的序号。 */
+  nextSeq?: number;
+  /** 本群最后一次已读时间（毫秒），0 表示未记过已读、不显示未读数。 */
+  lastReadAtMs?: number;
 }
 
 export interface NoteRecord {
