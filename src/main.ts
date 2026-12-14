@@ -88,6 +88,8 @@ type AccountDraft = {
   proxyPoolNodeIdDraft: string;
   timezoneDraft: string;
   cookieDraft?: string;
+  inviteCodeDraft?: string;
+  inviteRemainingDraft?: string;
   cookieImporting?: boolean;
   error?: string;
   saving?: boolean;
@@ -5689,6 +5691,18 @@ function currentProvider(state: ManagerSnapshot): ProviderInfo {
   );
 }
 
+// 0.7.1 第四批：更新说明统一按「优化 / 删除 / 增加」三段显示，空段写「无」。
+// latest.json 的 notes 若已带三段标题则原样用；否则整段归入「优化」。
+function formatUpdateNotes(noteText: string): string {
+  const text = noteText.trim();
+  const hasAll = ["优化", "删除", "增加"].every((k) =>
+    new RegExp(`(^|\n)\s*(#{1,3}\s*)?${k}\s*[:：]`).test(text)
+  );
+  if (hasAll) return text;
+  const body = text || t("包含稳定性改进与问题修复。");
+  return `${t("优化")}：\n${body}\n\n${t("删除")}：\n${t("无")}\n\n${t("增加")}：\n${t("无")}`;
+}
+
 function renderUpdateModal(): string {
   const res = updateState.result;
   const curVer = res ? res.currentVersion : "...";
@@ -5721,7 +5735,7 @@ function renderUpdateModal(): string {
   } else if (res) {
     const noteText = res.releaseNotes.trim();
     if (hasUpdate) {
-      bodyHtml += `<div class="update-notes">${escapeHtml(noteText || t("包含稳定性改进与问题修复。"))}</div>`;
+      bodyHtml += `<div class="update-notes">${escapeHtml(formatUpdateNotes(noteText))}</div>`;
       if (!res.downloadUrl) {
         bodyHtml += `<div class="modal-desc">${tHtml("当前发布尚未包含本平台自动安装包，请点击「发布页」手动下载。")}</div>`;
       }
@@ -6801,6 +6815,13 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             ).join("")}
           </div>
           <div class="modal-hint">${platform === "windows" ? t("通过 WebView2 原生接口按账号独立生效，留空则使用系统时区。") : t("文档加载前注入该账号独立页面，支持夏令时，留空则使用系统时区。")}</div>
+          ${(creating ? targetProviderId : currentAcc?.providerId) === "muse" ? `
+            <label class="modal-desc" for="modal-invite-code-input">${tHtml("邀请码（同步时自动从 Muse 邀请页读取；读不到时再手动填）")}</label>
+            <div class="invite-input-row">
+              <input id="modal-invite-code-input" class="modal-input" maxlength="12" placeholder="${tHtml("例如 NGVFLN")}" aria-label="${tHtml("邀请码")}" value="${escapeHtml(modal.inviteCodeDraft ?? "")}" autocomplete="off" spellcheck="false" ${saving ? "disabled" : ""} />
+              <input id="modal-invite-remaining-input" class="modal-input" maxlength="4" placeholder="${tHtml("剩余次数")}" aria-label="${tHtml("剩余次数")}" value="${escapeHtml(modal.inviteRemainingDraft ?? "")}" autocomplete="off" inputmode="numeric" ${saving ? "disabled" : ""} />
+            </div>
+          ` : ""}
           ${!creating && (currentAcc?.providerId === "hark" || currentAcc?.providerId === "muse" || (currentAcc?.providerId === "dot" && !isMobilePlatform(platform))) ? `
             <label class="modal-check-row">
               <input id="modal-lightweight-toggle" class="setting-checkbox" type="checkbox" ${modal.lightweightChat ? "checked" : ""} ${saving ? "disabled" : ""} />
@@ -11263,6 +11284,12 @@ function renderGroupMessagesHtml(
     : activeGroup.messages;
 
   let prevGroupMsgMs: number | null = null;
+  // 0.7.1 第四批（源 main 0.2.27）：群内显示序号 #seq；
+  // 后端分的 seq 优先，老消息 seq 为 0/缺失时按全群位置+1（搜索过滤时序号不变）。
+  const seqByMsgId = new Map<string, number>();
+  activeGroup.messages.forEach((m, idx) => {
+    seqByMsgId.set(m.id, m.seq && m.seq > 0 ? m.seq : idx + 1);
+  });
   return activeGroup.messages.length === 0
     ? `
       <div class="group-empty-chat">
@@ -11279,6 +11306,7 @@ function renderGroupMessagesHtml(
       `
       : visibleGroupMessages
           .map((msg: GroupChatMessage) => {
+            const displaySeq = seqByMsgId.get(msg.id) ?? 0;
             const showTimeDivider = shouldShowChatTimeDivider(prevGroupMsgMs, msg.createdAtMs);
             prevGroupMsgMs = msg.createdAtMs;
             const timeDividerHtml = showTimeDivider
@@ -11311,7 +11339,7 @@ function renderGroupMessagesHtml(
                         ? t("我")
                         : resolveGroupMessageSenderName(state, quotedRefMsg);
                     const qSnippet = quotedRefMsg.content.replace(/\s+/g, " ").trim().slice(0, 120);
-                    return `<div class="group-msg-quote-ref"><span class="group-msg-quote-sender">${escapeHtml(qSender)}：</span>${escapeHtml(qSnippet)}</div>`;
+                    return `<div class="group-msg-quote-ref"><span class="group-msg-quote-sender">&gt; ${escapeHtml(qSender)} #${seqByMsgId.get(quotedRefMsg.id) ?? ""}：</span>${escapeHtml(qSnippet)}</div>`;
                   })()
                 : "";
               const userMediaHtml = renderMessageMediaHtml(msg.media ?? []);
@@ -11325,7 +11353,7 @@ function renderGroupMessagesHtml(
                 : "";
               return `
                 ${timeDividerHtml}
-                <div class="group-msg user" data-msg-id="${escapeHtml(msg.id)}">
+                <div class="group-msg user" id="group-msg-seq-${displaySeq}" data-msg-id="${escapeHtml(msg.id)}">
                   <div class="group-msg-user-col">
                     <div class="group-bubble user">
                       ${targetSummary}
@@ -11340,6 +11368,7 @@ function renderGroupMessagesHtml(
                         <button class="group-pin-icon-btn" data-pin-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("沉淀到共享上下文")}" aria-label="${tHtml("沉淀到共享上下文")}" type="button">${ICON_PIN}</button>
                       </div>
                     </div>
+                    <div class="group-msg-foot"><span class="group-msg-seq">#${displaySeq}</span></div>
                   </div>
                   ${renderUserAvatarHtml()}
                 </div>
@@ -11482,13 +11511,14 @@ function renderGroupMessagesHtml(
 
             return `
               ${timeDividerHtml}
-              <div class="group-msg assistant" data-msg-id="${escapeHtml(msg.id)}">
+              <div class="group-msg assistant" id="group-msg-seq-${displaySeq}" data-msg-id="${escapeHtml(msg.id)}">
                 <button class="group-msg-avatar-btn" type="button" title="${meta?.isExternal ? t("点击编辑「{0}」配置", escapeHtml(senderDisplayName)) : t("点击切换到「{0}」原生会话页", escapeHtml(senderDisplayName))}" ${jumpAttrs}>
                   ${renderMemberAvatarNode(state, meta?.acc, senderDisplayName, "", meta?.ext?.kind)}
                 </button>
                 <div class="group-msg-col">
                   <div class="group-msg-head">
                     <span class="group-msg-name">${escapeHtml(senderDisplayName)}</span>
+                    <span class="group-msg-seq">#${displaySeq}</span>
                     ${meta ? `<span class="group-provider-tag">${escapeHtml(meta.providerShort)}</span>` : ""}
                     ${msg.autoRoutedChannel ? `<span class="group-auto-pill" title="${tHtml("由渠道按剩余额度自动选号")}">${tHtml("自动选号")}</span>` : ""}
                     ${stagePill}
@@ -12700,6 +12730,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       proxyPoolNodeIdDraft: "",
       timezoneDraft: "",
       cookieDraft: "",
+      inviteCodeDraft: "",
+      inviteRemainingDraft: "",
     });
   };
 
@@ -16542,7 +16574,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
 
   const openAddModal = async () => {
-    await setModal({ kind: "add", providerId: provider.id, draft: "", proxyDraft: "", proxyViaRelayDraft: false, proxyPoolIdDraft: "", proxyPoolNodeIdDraft: "", timezoneDraft: "", cookieDraft: "" });
+    await setModal({ kind: "add", providerId: provider.id, draft: "", proxyDraft: "", proxyViaRelayDraft: false, proxyPoolIdDraft: "", proxyPoolNodeIdDraft: "", timezoneDraft: "", cookieDraft: "", inviteCodeDraft: "", inviteRemainingDraft: "" });
   };
   document.querySelector("#add-account-btn")?.addEventListener("click", openAddModal);
   document.querySelector("#stage-add-btn")?.addEventListener("click", openAddModal);
@@ -17508,6 +17540,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           proxyPoolNodeIdDraft: acc.proxyPoolNodeId ?? "",
           timezoneDraft: acc.timezone ?? "",
           cookieDraft: "",
+          inviteCodeDraft: acc.inviteCode ?? "",
+          inviteRemainingDraft: typeof acc.inviteRemaining === "number" ? String(acc.inviteRemaining) : "",
           lightweightChat: Boolean(acc.lightweightChat),
         });
       }
@@ -19577,7 +19611,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document
     .querySelectorAll<HTMLInputElement>(
-      "#modal-alias-input, #modal-proxy-input, #modal-timezone-input, #modal-shortcut-input, #modal-group-name-input"
+      "#modal-alias-input, #modal-proxy-input, #modal-timezone-input, #modal-invite-code-input, #modal-invite-remaining-input, #modal-shortcut-input, #modal-group-name-input"
     )
     .forEach((input) => {
       input.addEventListener("input", () => {
@@ -19588,6 +19622,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             document.querySelector("#proxy-test-result")?.remove();
           } else if (input.id === "modal-timezone-input") {
             modal.timezoneDraft = input.value;
+          } else if (input.id === "modal-invite-code-input") {
+            modal.inviteCodeDraft = input.value;
+          } else if (input.id === "modal-invite-remaining-input") {
+            modal.inviteRemainingDraft = input.value;
           } else {
             modal.draft = input.value;
           }
@@ -19647,6 +19685,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const proxyUrl =
         supportsProxy && !proxyPoolId ? currentModal.proxyDraft.trim() : undefined;
       const timezone = currentModal.timezoneDraft.trim();
+      const inviteCode = (currentModal.inviteCodeDraft ?? "").trim();
+      const inviteRemainingRaw = (currentModal.inviteRemainingDraft ?? "").trim();
+      const inviteRemaining =
+        inviteRemainingRaw === ""
+          ? null
+          : Math.min(1000, Math.max(0, Number.parseInt(inviteRemainingRaw, 10) || 0));
       currentModal.error = undefined;
       currentModal.saving = true;
       render();
@@ -19664,6 +19708,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             proxyPoolId: proxyPoolId || undefined,
             proxyPoolNodeId: proxyPoolNodeId || undefined,
             proxyViaRelay,
+            inviteCode,
+            inviteRemaining,
           })
           : await callCommand("rename_account", {
             providerId: currentModal.account.providerId,
@@ -19674,6 +19720,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             proxyPoolId: supportsProxy ? proxyPoolId ?? "" : undefined,
             proxyPoolNodeId: supportsProxy ? proxyPoolNodeId ?? "" : undefined,
             proxyViaRelay,
+            inviteCode,
+            inviteRemaining,
           });
         if (
           saved &&

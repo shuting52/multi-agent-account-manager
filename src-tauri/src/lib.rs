@@ -83,6 +83,8 @@ async fn add_account(
   proxy_pool_id: Option<String>,
   proxy_pool_node_id: Option<String>,
   proxy_via_relay: Option<bool>,
+  invite_code: Option<String>,
+  invite_remaining: Option<u32>,
 ) -> Result<ManagerSnapshot, String> {
   mgr
     .add_account(
@@ -95,6 +97,8 @@ async fn add_account(
       proxy_pool_id.as_deref(),
       proxy_pool_node_id.as_deref(),
       proxy_via_relay,
+      invite_code.as_deref(),
+      invite_remaining,
     )
     .await
 }
@@ -112,6 +116,8 @@ async fn rename_account(
   proxy_pool_id: Option<String>,
   proxy_pool_node_id: Option<String>,
   proxy_via_relay: Option<bool>,
+  invite_code: Option<String>,
+  invite_remaining: Option<u32>,
 ) -> Result<ManagerSnapshot, String> {
   mgr
     .update_account_settings(
@@ -124,6 +130,8 @@ async fn rename_account(
       proxy_pool_id.as_deref(),
       proxy_pool_node_id.as_deref(),
       proxy_via_relay,
+      invite_code.as_deref(),
+      invite_remaining,
     )
     .await
 }

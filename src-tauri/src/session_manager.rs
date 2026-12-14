@@ -8199,6 +8199,8 @@ impl SessionManager {
     raw_proxy_pool_id: Option<&str>,
     raw_proxy_pool_node_id: Option<&str>,
     proxy_via_relay: Option<bool>,
+    raw_invite_code: Option<&str>,
+    invite_remaining: Option<u32>,
   ) -> Result<ManagerSnapshot, String> {
     let provider_id = ProviderId::parse(raw_provider).ok_or_else(|| "无效的服务标识".to_string())?;
     let trimmed = raw_alias.trim();
@@ -8315,8 +8317,11 @@ impl SessionManager {
         lightweight_chat: provider_id.is_xiaodou() || provider_id.is_dot(),
         cue_agents: Vec::new(),
         active_cue_agent_uid: None,
-        invite_code: None,
-        invite_remaining: None,
+        invite_code: raw_invite_code
+          .map(str::trim)
+          .filter(|v| !v.is_empty())
+          .map(ToString::to_string),
+        invite_remaining: invite_remaining.map(|v| v.min(1000)),
       };
       if new_record.proxy_pool_id.is_some() {
         if let Ok(Some(eff)) = Self::resolve_account_effective_proxy(&locked.store, &new_record) {
@@ -8546,6 +8551,8 @@ impl SessionManager {
     raw_proxy_pool_id: Option<&str>,
     raw_proxy_pool_node_id: Option<&str>,
     proxy_via_relay: Option<bool>,
+    raw_invite_code: Option<&str>,
+    invite_remaining: Option<u32>,
   ) -> Result<ManagerSnapshot, String> {
     let provider_id = ProviderId::parse(raw_provider).ok_or_else(|| "无效的服务标识".to_string())?;
     let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "无效的账号 UUID".to_string())?;
@@ -8623,6 +8630,17 @@ impl SessionManager {
 
     if let Some(tz) = timezone_update {
       updated.timezone = tz;
+    }
+    // 邀请码手动填写（0.7.1 第四批）：前端传了才覆盖；空字符串=清空手动值，
+    // 剩余次数传 null=清空。同步自动读到的值仍由探针回写。
+    if let Some(raw_code) = raw_invite_code {
+      let clean = raw_code.trim();
+      updated.invite_code = if clean.is_empty() {
+        None
+      } else {
+        Some(clean.to_string())
+      };
+      updated.invite_remaining = invite_remaining.map(|v| v.min(1000));
     }
     let proxy_changed = updated.proxy_url != locked.store.accounts[index].proxy_url
       || updated.proxy_via_relay != locked.store.accounts[index].proxy_via_relay

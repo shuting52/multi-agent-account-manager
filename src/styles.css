@@ -12165,3 +12165,23 @@ body.wx-col-resizing * {
   color: var(--danger);
   word-break: break-word;
 }
+
+/* 0.7.1 第四批：群聊消息序号 + 邀请码手动填写行 */
+.group-msg-seq {
+  font-size: 10.5px;
+  color: var(--text-sub);
+  opacity: 0.78;
+  font-variant-numeric: tabular-nums;
+}
+.invite-input-row {
+  display: flex;
+  gap: 8px;
+}
+.invite-input-row .modal-input:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.invite-input-row .modal-input:last-child {
+  width: 110px;
+  flex-shrink: 0;
+}
