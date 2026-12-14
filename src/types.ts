@@ -708,6 +708,13 @@ export interface ExportSyncBundleResponse {
   cookieAccountCount: number;
 }
 
+export interface ExportUsageJsonResponse {
+  filename: string;
+  usageJson: string;
+  accountCount: number;
+  updatedAt: string;
+}
+
 export interface SyncImportSummary {
   addedAccounts: number;
   updatedAccounts: number;

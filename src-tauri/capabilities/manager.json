@@ -157,6 +157,9 @@
     "allow-upsert-mcp-server",
     "allow-delete-mcp-server",
     "allow-test-mcp-server",
-    "allow-pick-local-attachment-files"
+    "allow-pick-local-attachment-files",
+    "allow-export-usage-json",
+    "allow-check-install-permission",
+    "allow-open-install-permission-settings"
   ]
 }

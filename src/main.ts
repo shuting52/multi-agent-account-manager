@@ -36,6 +36,7 @@ import type {
   ExternalAgentKind,
   ExternalAgentRecord,
   ExportSyncBundleResponse,
+  ExportUsageJsonResponse,
   GroupChatMessage,
   GroupChatRecord,
   GroupMemberRole,
@@ -445,6 +446,8 @@ type ModalMode =
       fileExportPassDraft: string;
       fileExportResult?: ExportSyncBundleResponse | null;
       fileExportBusy?: boolean;
+      usageExportResult?: ExportUsageJsonResponse | null;
+      usageExportBusy?: boolean;
       fileImportJsonDraft: string;
       fileImportFileName?: string;
       fileImportPassDraft: string;
@@ -1366,6 +1369,14 @@ const PROVIDER_LOGOS: Record<string, ProviderLogoSpec> = {
   cue: { src: "/logos/cue.png", fullBleed: true },
   xiaodou: { src: "/logos/xiaodou.png", fullBleed: true },
   dot: { src: "/logos/dot.png", fullBleed: false },
+  chatgpt: { src: "/logos/chatgpt.svg", fullBleed: false },
+  doubao: { src: "/logos/doubao.png", fullBleed: true },
+  jimeng: { src: "/logos/jimeng.png", fullBleed: true },
+  claude: { src: "/logos/claude.svg", fullBleed: false },
+  dola: { src: "/logos/dola.png", fullBleed: true },
+  workbuddy: { src: "/logos/workbuddy.jpg", fullBleed: true },
+  wabi: { src: "/logos/wabi.png", fullBleed: true },
+  deepseek: { src: "/logos/deepseek.png", fullBleed: true },
 };
 
 const GROUP_SKILL_PRESETS: Array<Omit<GroupSharedSkill, "id" | "enabled">> = [
@@ -1858,6 +1869,7 @@ function clearHoverPrewarmTimer(): void {
 }
 
 let modal: ModalMode = { kind: "none" };
+let copiedInviteUuid: string | null = null;
 let modalReturnStack: ModalMode[] = [];
 let optimisticSwitching: AccountKey | null = null;
 let busy = false;
@@ -2847,7 +2859,7 @@ function showQuotaHoverPopover(stripEl: HTMLElement, fromRerender = false): void
           ? t("额度偏低")
           : t("在线可用");
   const detailHtml = acc.quotaDetail
-    ? `${renderQuotaDetailPanel(acc.quotaDetail, quotaState.status, quotaState.extraDepleted)}${
+    ? `${renderQuotaDetailPanel(acc, acc.quotaDetail, quotaState.status, quotaState.extraDepleted)}${
         acc.quotaDetail.extraSubtext
           ? `<div class="wx-quota-popover-note">${escapeHtml(tBackend(acc.quotaDetail.extraSubtext))}</div>`
           : ""
@@ -3117,7 +3129,7 @@ function renderDesktopQuickMenu(state: ManagerSnapshot): string {
           (p) => `
         <button class="wx-plus-item" data-desktop-quick-add="${escapeHtml(p.id)}" type="button">
           <span class="wx-plus-icon">${renderProviderLogo(p, "wx-plus-logo")}</span>
-          <span>${tHtml("新增 {0} 账号", escapeHtml(localizeProviderShortName(p)))}</span>
+          <span>${p.loginKind === "app" ? tHtml("打开 {0} App", escapeHtml(localizeProviderShortName(p))) : tHtml("新增 {0} 账号", escapeHtml(localizeProviderShortName(p)))}</span>
         </button>
       `
         )
@@ -4150,7 +4162,7 @@ function renderDesktopDetailDrawer(
         ${
           acc.quotaDetail
             ? `<div class="wx-drawer-section-title">${tHtml("额度与套餐")}</div>
-               <div class="wx-drawer-card">${renderQuotaDetailPanel(acc.quotaDetail, quotaState.status, quotaState.extraDepleted)}</div>`
+               <div class="wx-drawer-card">${renderQuotaDetailPanel(acc, acc.quotaDetail, quotaState.status, quotaState.extraDepleted)}</div>`
             : acc.quotaText
               ? `<div class="wx-drawer-section-title">${tHtml("可用额度")}</div>
                  <div class="wx-drawer-card"><div class="wx-drawer-kv"><span>${tHtml("状态")}</span><strong title="${escapeHtml(tBackend(acc.quotaText))}">${escapeHtml(tBackend(acc.quotaText))}</strong></div></div>`
@@ -5010,6 +5022,7 @@ function formatCookieExpiry(acc: AccountRecord): CookieExpiryDisplay | null {
 }
 
 function renderQuotaDetailPanel(
+  acc: AccountRecord,
   detail: QuotaDetail,
   status: QuotaStatus,
   extraDepleted: boolean
@@ -5038,11 +5051,32 @@ function renderQuotaDetailPanel(
     .filter(Boolean)
     .join(" · ");
 
+  // 邀请码显示（源 main 0.2.17/0.2.22）：只 Muse 账号有邀请数据；
+  // 剩余 0 次就是满额，只显示“邀请已满”，不再显示码和剩余次数（只看剩余是不是 0）。
+  const inviteHtml = (() => {
+    if (acc.providerId !== "muse") return "";
+    const inviteCode = (acc.inviteCode ?? "").trim();
+    const inviteRemaining =
+      typeof acc.inviteRemaining === "number" ? acc.inviteRemaining : null;
+    const inviteFull = inviteRemaining === 0;
+    const inviteText = inviteFull
+      ? t("邀请已满")
+      : inviteCode
+        ? t("邀请码 {0} · 剩余 {1} 次", inviteCode, inviteRemaining ?? "—")
+        : t("邀请码 — · 剩余 —");
+    const inviteCopied =
+      copiedInviteUuid !== null && copiedInviteUuid === acc.uuid;
+    return inviteFull
+      ? `<span class="quota-invite invite-full" title="${tHtml("邀请次数已用完")}">${escapeHtml(inviteText)}</span>`
+      : `<button class="quota-invite ${inviteCopied ? "copied" : ""}" data-invite-copy="${escapeHtml(acc.uuid)}" data-invite-code="${escapeHtml(inviteCode)}" type="button" title="${tHtml("点一下复制邀请码")}">${escapeHtml(inviteCopied ? t("已复制 ✓") : inviteText)}</button>`;
+  })();
+
   const metaHtml =
-    shortReset || shortExtra
+    shortReset || shortExtra || inviteHtml
       ? `
         <div class="quota-compact-meta">
           <span class="quota-sub-text" title="${escapeHtml(rawReset)}">${escapeHtml(shortReset)}</span>
+          ${inviteHtml}
           ${shortExtra ? `<span class="quota-extra-pill ${status}" title="${escapeHtml(fullExtraTitle)}">${escapeHtml(shortExtra)}</span>` : ""}
         </div>
       `
@@ -5813,11 +5847,13 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         modal.cloudConfigQrBusy ||
         modal.cloudConfigImportBusy ||
         modal.fileExportBusy ||
+        modal.usageExportBusy ||
         modal.fileImportBusy
     );
     const shareInfo = modal.lanShareInfo;
     const isRelayActive = shareInfo?.mode === "relay";
     const exportRes = modal.fileExportResult;
+    const usageRes = modal.usageExportResult;
     const summary = modal.importSummary;
     const selectedKeySet = new Set(modal.selectedAccountKeys.map((k) => k.toLowerCase()));
     const totalSyncAccounts = state.accounts.length;
@@ -6169,6 +6205,24 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                 ${exportRes.downloadId != null ? `<button id="sync-file-reveal-btn" class="mini-btn" type="button">${tHtml("打开文件位置")}</button>` : ""}
                 ${!exportRes.savedPath ? `<button id="sync-file-download-btn" class="mini-btn" type="button">${tHtml("保存 .maam 文件")}</button>` : ""}
                 <button id="sync-file-copy-btn" class="mini-btn" type="button">${tHtml("复制密文")}</button>
+              </div>
+            `
+                : ""
+            }
+          </div>
+          <div class="sync-section">
+            <div class="sync-section-title">${tHtml("导出使用数据（diehao-usage.json）")}</div>
+            <div class="modal-hint">${tHtml("用途：把每个 Muse 账号的实时额度与邀请码导出来给淑婷分身读。内容已脱敏（邮箱只留指纹与打码），不含 Cookie 与口令。导出后把文件发给 Muse，分身那边读到就自动显示。")}</div>
+            <div class="sync-inline-row">
+              <button id="sync-usage-export-btn" class="btn primary" type="button" ${busyAny ? "disabled" : ""}>${modal.usageExportBusy ? t("导出中...") : t("导出使用数据")}</button>
+            </div>
+            ${
+              usageRes
+                ? `
+              <div class="modal-hint">${tHtml("已导出 {0} 个账号（{1}）。", usageRes.accountCount, escapeHtml(usageRes.updatedAt))}</div>
+              <div class="sync-ops-row">
+                <button id="sync-usage-download-btn" class="mini-btn" type="button">${tHtml("保存 diehao-usage.json")}</button>
+                <button id="sync-usage-copy-btn" class="mini-btn" type="button">${tHtml("复制内容")}</button>
               </div>
             `
                 : ""
@@ -6610,6 +6664,24 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const title = creating
       ? t("新增 {0} 账号", escapeHtml(localizeProviderShortName(targetProvider)))
       : t("账号设置");
+    // 没有网页版的平台（Wabi，源 main 0.2.18）：不走创建账号 + 内嵌 WebView 登录，
+    // 直接给打开 App / 去商店两个入口。对话留在对方 App 里，叠号只做入口。
+    if (creating && targetProvider.loginKind === "app") {
+      return `
+      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+        <div class="modal-card">
+          <div class="modal-title">${title}</div>
+          <div class="modal-hint">${tHtml("{0} 没有网页版，不能在应用里嵌网页登录。手机上装了 App 就直接打开，没装就去应用商店装；对话留在 {1} App 里进行。", escapeHtml(localizeProviderName(targetProvider)), escapeHtml(localizeProviderShortName(targetProvider)))}</div>
+          ${modal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(modal.error))}</div>` : ""}
+          <div class="modal-footer">
+            <button id="modal-cancel-btn" class="btn" type="button">${tHtml("取消")}</button>
+            <button id="modal-open-store-btn" class="btn" type="button">${tHtml("去应用商店安装")}</button>
+            <button id="modal-open-app-btn" class="btn primary" type="button">${tHtml("打开 {0} App", escapeHtml(localizeProviderShortName(targetProvider)))}</button>
+          </div>
+        </div>
+      </div>
+    `;
+    }
     const aliasPlaceholder = creating
       ? t("备注名称（留空则自动获取登录邮箱）")
       : t("备注名称（留空保留原备注）");
@@ -8661,7 +8733,7 @@ function renderAccountRowHtml(
           ${isMobile && canReorder ? `<button class="mob-drag-handle" data-mob-drag-provider="${escapeHtml(acc.providerId)}" data-mob-drag-uuid="${escapeHtml(acc.uuid)}" title="${tHtml("长按拖动排序")}" aria-label="${tHtml("长按拖动排序")}" type="button">${ICON_GRIP_SIX}</button>` : ""}
         </div>
       </div>
-      ${!isLoggedOut && !hasPageError && acc.quotaDetail ? renderQuotaDetailPanel(acc.quotaDetail, alertStatus, extraDepleted) : ""}
+      ${!isLoggedOut && !hasPageError && acc.quotaDetail ? renderQuotaDetailPanel(acc, acc.quotaDetail, alertStatus, extraDepleted) : ""}
       ${hasDetail && cookieInfo ? `<div class="cookie-expiry-line ${cookieInfo.tone}" title="${escapeHtml(cookieInfo.tooltip)}"><span class="cookie-expiry-dot"></span><span>${escapeHtml(cookieInfo.shortText)}</span></div>` : ""}
     </div>
   `;
@@ -8697,7 +8769,7 @@ function renderMobileQuickMenu(state: ManagerSnapshot): string {
       ${enabledProviders
         .map(
           (p) =>
-            `<button class="mobile-quick-item" data-quick-add-provider="${escapeHtml(p.id)}" type="button">${renderProviderLogo(p, "mobile-quick-logo")}<span>${tHtml("新增 {0} 账号", escapeHtml(localizeProviderShortName(p)))}</span></button>`
+            `<button class="mobile-quick-item" data-quick-add-provider="${escapeHtml(p.id)}" type="button">${renderProviderLogo(p, "mobile-quick-logo")}<span>${p.loginKind === "app" ? tHtml("打开 {0} App", escapeHtml(localizeProviderShortName(p))) : tHtml("新增 {0} 账号", escapeHtml(localizeProviderShortName(p)))}</span></button>`
         )
         .join("")}
       <button class="mobile-quick-item" data-quick-action="external" type="button">${ICON_USER_PLUS}<span>${tHtml("API / CLI 成员")}</span></button>
@@ -15809,6 +15881,54 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     render();
   });
 
+  document.querySelector("#sync-usage-export-btn")?.addEventListener("click", async () => {
+    const cur = modal;
+    if (cur.kind !== "sync" || cur.usageExportBusy) return;
+    cur.usageExportBusy = true;
+    cur.error = undefined;
+    cur.copyHint = undefined;
+    render();
+    try {
+      const res = await invoke<ExportUsageJsonResponse>("export_usage_json", {});
+      if (modal === cur) {
+        cur.usageExportResult = res;
+      }
+    } catch (err) {
+      if (modal === cur) cur.error = String(err);
+    } finally {
+      if (modal === cur) {
+        cur.usageExportBusy = false;
+        render();
+      }
+    }
+  });
+
+  document.querySelector("#sync-usage-download-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "sync" || !modal.usageExportResult) return;
+    const res = modal.usageExportResult;
+    const blob = new Blob([res.usageJson], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = res.filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+
+  document.querySelector("#sync-usage-copy-btn")?.addEventListener("click", async () => {
+    const cur = modal;
+    if (cur.kind !== "sync" || !cur.usageExportResult) return;
+    try {
+      await navigator.clipboard.writeText(cur.usageExportResult.usageJson);
+      cur.copyHint = t("已复制使用数据");
+    } catch {
+      cur.copyHint = t("复制失败，请点击保存 diehao-usage.json");
+    }
+    render();
+  });
+
   document.querySelector("#sync-file-import-btn")?.addEventListener("click", async () => {
     const cur = modal;
     if (cur.kind !== "sync" || cur.fileImportBusy) return;
@@ -17408,6 +17528,73 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         enabled,
       });
     });
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-invite-copy]").forEach((btn) => {
+    btn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const code = (btn.dataset.inviteCode ?? "").trim();
+      if (!code) return;
+      const uuid = btn.dataset.inviteCopy ?? "";
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(code);
+        } else {
+          const ta = document.createElement("textarea");
+          ta.value = code;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          ta.remove();
+        }
+        copiedInviteUuid = uuid;
+        render();
+        window.setTimeout(() => {
+          if (copiedInviteUuid === uuid) {
+            copiedInviteUuid = null;
+            render();
+          }
+        }, 1500);
+      } catch (_) {}
+    });
+  });
+
+  // 没有网页版的平台（Wabi，源 main 0.2.18）：新增弹窗里直接拉起对方 App，没装就去商店。
+  const openExternalApp = async (preferStore: boolean): Promise<void> => {
+    const currentModal = modal;
+    if (currentModal.kind !== "add") return;
+    const targetProvider =
+      state.providers.find((p) => p.id === currentModal.providerId) ?? provider;
+    if (!targetProvider.appPackage || !targetProvider.storeUrl) return;
+    try {
+      const res = await invoke<string>("open_external_app", {
+        packageName: targetProvider.appPackage,
+        storeUrl: isMobilePlatform(state.platform)
+          ? targetProvider.storeUrl
+          : targetProvider.homepageUrl,
+        preferStore,
+      });
+      if (res === "store") {
+        currentModal.error = t(
+          "手机上没装 {0} App，已为你打开应用商店页面",
+          localizeProviderShortName(targetProvider)
+        );
+        render();
+      } else {
+        await setModal({ kind: "none" });
+      }
+    } catch (err) {
+      currentModal.error = String(err);
+      render();
+    }
+  };
+  document.querySelector("#modal-open-app-btn")?.addEventListener("click", () => {
+    void openExternalApp(false);
+  });
+  document.querySelector("#modal-open-store-btn")?.addEventListener("click", () => {
+    void openExternalApp(true);
   });
 
   document.querySelectorAll<HTMLElement>("[data-remove-uuid]").forEach((btn) => {
