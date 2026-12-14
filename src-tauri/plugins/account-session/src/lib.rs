@@ -66,6 +66,25 @@ pub enum MobileSessionEvent {
     view_instance_id: u64,
     url: String,
   },
+  /// 第五批（源 main 0.2.20）：群聊并行池的页面加载完成。池子页不挂在界面上，
+  /// onPageCommitVisible 不触发，onPageFinished 是唯一就绪信号。
+  #[serde(rename_all = "camelCase")]
+  PoolPageLoadFinished {
+    provider_id: String,
+    uuid: String,
+    switch_seq: u64,
+    view_instance_id: u64,
+    url: String,
+  },
+  /// 第五批（源 main 0.2.20）：群聊并行池的页面加载失败，Rust 侧收到后立即结束等就绪轮询。
+  #[serde(rename_all = "camelCase")]
+  PoolPageFailed {
+    provider_id: String,
+    uuid: String,
+    switch_seq: u64,
+    view_instance_id: u64,
+    reason: String,
+  },
   #[serde(rename_all = "camelCase")]
   IdentityDetected {
     provider_id: String,
@@ -290,6 +309,85 @@ pub struct MobileImportedCookie {
   pub http_only: bool,
   pub same_site: Option<String>,
   pub max_age_secs: Option<i64>,
+}
+
+// 第五批（源 main 0.2.20）：群聊并行池——打开（或复用）某成员的后台页，返回是否复用已有页。
+#[cfg(mobile)]
+pub async fn open_group_member_session(
+  app: &AppHandle,
+  payload: serde_json::Value,
+) -> Result<bool, String> {
+  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
+  let ret: serde_json::Value = bridge
+    .0
+    .run_mobile_plugin_async("openGroupMemberSession", payload)
+    .await
+    .map_err(|e| e.to_string())?;
+  Ok(ret.get("reused").and_then(|v| v.as_bool()).unwrap_or(false))
+}
+
+// 第五批（源 main 0.2.20）：群聊并行池——在某成员的后台页上执行 JS。
+#[cfg(mobile)]
+pub async fn eval_group_member_js(
+  app: &AppHandle,
+  uuid: &str,
+  script: &str,
+) -> Result<String, String> {
+  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
+  bridge
+    .0
+    .run_mobile_plugin_async::<String>(
+      "evaluateGroupJavascript",
+      serde_json::json!({ "uuid": uuid, "script": script }),
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[cfg(mobile)]
+pub async fn update_account_title(
+  app: &AppHandle,
+  switch_seq: u64,
+  title: &str,
+) -> Result<(), String> {
+  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
+  bridge
+    .0
+    .run_mobile_plugin_async::<serde_json::Value>(
+      "updateAccountTitle",
+      serde_json::json!({ "switchSeq": switch_seq, "title": title }),
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+#[cfg(mobile)]
+pub async fn close_active_session(app: &AppHandle, switch_seq: u64) -> Result<(), String> {
+  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
+  bridge
+    .0
+    .run_mobile_plugin_async::<serde_json::Value>(
+      "closeActiveSession",
+      serde_json::json!({ "switchSeq": switch_seq }),
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+#[cfg(mobile)]
+pub async fn delete_profile(app: &AppHandle, uuid: &str) -> Result<(), String> {
+  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
+  bridge
+    .0
+    .run_mobile_plugin_async::<serde_json::Value>(
+      "deleteProfile",
+      serde_json::json!({ "uuid": uuid }),
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
 }
 
 #[cfg(mobile)]
