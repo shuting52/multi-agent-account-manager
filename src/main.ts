@@ -1850,7 +1850,157 @@ function cycleThemeMode(): void {
   rerenderPreservingScroll();
 }
 
+const NEWYEAR_SKIN_STORAGE_KEY = "maam_newyear_skin";
+let newYearSkinOn = loadSavedNewYearSkin();
+let newYearFx: { stop: () => void } | null = null;
+
+function loadSavedNewYearSkin(): boolean {
+  try {
+    const raw = localStorage.getItem(NEWYEAR_SKIN_STORAGE_KEY);
+    if (raw === null) return true; // 2027 新年皮肤默认开启
+    return raw !== "0";
+  } catch {
+    return true;
+  }
+}
+
+function applyNewYearSkin(): void {
+  document.documentElement.dataset.skin = newYearSkinOn ? "newyear" : "default";
+  if (newYearSkinOn && !newYearFx) {
+    newYearFx = startNewYearFx();
+  } else if (!newYearSkinOn && newYearFx) {
+    newYearFx.stop();
+    newYearFx = null;
+  }
+}
+
+function toggleNewYearSkin(): void {
+  newYearSkinOn = !newYearSkinOn;
+  try {
+    localStorage.setItem(NEWYEAR_SKIN_STORAGE_KEY, newYearSkinOn ? "1" : "0");
+  } catch {
+    // ignore storage errors
+  }
+  applyNewYearSkin();
+  rerenderPreservingScroll();
+}
+
+// 动态新年特效层：飘落梅花瓣 + 偶发烟花 + 顶部红灯笼轻摆。
+// 全部 pointer-events:none 不挡操作；页面隐藏时暂停，帧率压到约 30fps 省电。
+function startNewYearFx(): { stop: () => void } {
+  const wrap = document.createElement("div");
+  wrap.id = "newyear-fx";
+  wrap.setAttribute("aria-hidden", "true");
+  wrap.innerHTML =
+    `<div class="ny-lantern ny-lantern-left"><span>福</span></div>` +
+    `<div class="ny-lantern ny-lantern-right"><span>春</span></div>`;
+  const canvas = document.createElement("canvas");
+  canvas.className = "ny-canvas";
+  wrap.appendChild(canvas);
+  document.body.appendChild(wrap);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    return { stop: () => wrap.remove() };
+  }
+  let w = 0;
+  let h = 0;
+  const resize = () => {
+    w = window.innerWidth;
+    h = window.innerHeight;
+    canvas.width = w;
+    canvas.height = h;
+  };
+  resize();
+  window.addEventListener("resize", resize);
+
+  const petalColors = ["rgba(255,183,197,0.85)", "rgba(255,214,224,0.8)", "rgba(255,240,214,0.85)", "rgba(244,194,108,0.75)"];
+  type Petal = { x: number; y: number; r: number; vy: number; sway: number; phase: number; rot: number; vr: number; color: string };
+  const petals: Petal[] = Array.from({ length: 24 }, () => ({
+    x: Math.random() * w,
+    y: Math.random() * h,
+    r: 3 + Math.random() * 4,
+    vy: 0.35 + Math.random() * 0.55,
+    sway: 14 + Math.random() * 22,
+    phase: Math.random() * Math.PI * 2,
+    rot: Math.random() * Math.PI * 2,
+    vr: (Math.random() - 0.5) * 0.03,
+    color: petalColors[Math.floor(Math.random() * petalColors.length)],
+  }));
+  type Spark = { x: number; y: number; vx: number; vy: number; life: number; color: string };
+  let sparks: Spark[] = [];
+  let nextFireworkAt = performance.now() + 2500;
+  const sparkColors = ["#f4c26c", "#ffd98a", "#ff8a7a", "#fff3d6"];
+
+  let raf = 0;
+  let lastDraw = 0;
+  const draw = (now: number) => {
+    raf = requestAnimationFrame(draw);
+    if (document.hidden || now - lastDraw < 33) return;
+    lastDraw = now;
+    ctx.clearRect(0, 0, w, h);
+    for (const p of petals) {
+      p.y += p.vy;
+      p.phase += 0.012;
+      p.rot += p.vr;
+      if (p.y > h + 12) {
+        p.y = -12;
+        p.x = Math.random() * w;
+      }
+      const x = p.x + Math.sin(p.phase) * p.sway * 0.35;
+      ctx.save();
+      ctx.translate(x, p.y);
+      ctx.rotate(p.rot);
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, p.r, p.r * 0.62, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    if (now >= nextFireworkAt) {
+      nextFireworkAt = now + 6000 + Math.random() * 5000;
+      const cx = w * (0.2 + Math.random() * 0.6);
+      const cy = h * (0.14 + Math.random() * 0.2);
+      for (let i = 0; i < 26; i += 1) {
+        const ang = (i / 26) * Math.PI * 2;
+        const speed = 1.1 + Math.random() * 1.5;
+        sparks.push({
+          x: cx,
+          y: cy,
+          vx: Math.cos(ang) * speed,
+          vy: Math.sin(ang) * speed,
+          life: 1,
+          color: sparkColors[Math.floor(Math.random() * sparkColors.length)],
+        });
+      }
+    }
+    if (sparks.length > 0) {
+      sparks = sparks.filter((sp) => sp.life > 0);
+      for (const sp of sparks) {
+        sp.x += sp.vx;
+        sp.y += sp.vy;
+        sp.vy += 0.016;
+        sp.life -= 0.014;
+        ctx.globalAlpha = Math.max(0, sp.life);
+        ctx.fillStyle = sp.color;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+  };
+  raf = requestAnimationFrame(draw);
+  return {
+    stop: () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("resize", resize);
+      wrap.remove();
+    },
+  };
+}
+
 applyTheme();
+applyNewYearSkin();
 systemDarkQuery.addEventListener("change", () => {
   if (themeMode === "system") {
     applyTheme();
@@ -3080,6 +3230,10 @@ function renderDesktopLeftRail(state: ManagerSnapshot): string {
           ${themeIcon(themeMode)}
           <span>${themeLabel(themeMode)}</span>
         </button>
+        <button id="newyear-skin-btn" class="wx-rail-util-btn ${newYearSkinOn ? "active" : ""}" title="${tHtml("2027 新年皮肤：{0}（点击切换）", newYearSkinOn ? t("开") : t("关"))}" type="button">
+          <span class="ny-rail-lantern" aria-hidden="true">福</span>
+          <span>${tHtml("新年")}</span>
+        </button>
         <button id="check-update-btn" class="wx-rail-util-btn ${updateState.result?.hasUpdate ? "has-update" : ""}" title="${updateState.result?.hasUpdate ? t("发现新版本 v{0}（点击更新）", escapeHtml(updateState.result.latestVersion)) : t("检查更新")}" type="button">
           ${ICON_UPDATE}
           <span>${updateState.result?.hasUpdate ? t("新版") : t("更新")}</span>
@@ -3391,7 +3545,9 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
     } else if (!sidebarQuota && acc.quotaText) {
       preview = tBackend(acc.quotaText);
     } else if (sidebarQuota) {
-      preview = lightweight ? t("点击开始对话") : t("点击打开会话");
+      preview =
+        buildInviteExtraPreview(acc, quotaState) ??
+        (lightweight ? t("点击开始对话") : t("点击打开会话"));
     }
     const timeMs = lastDirect?.createdAtMs ?? acc.createdAtMs;
     const timeText = lastDirect ? formatShortTime(lastDirect.createdAtMs) : "";
@@ -3578,6 +3734,8 @@ function renderDesktopContactsTab(
       if (q && filtered.length === 0 && !p.name.toLowerCase().includes(q)) {
         return "";
       }
+      // 没账号的平台分组整段不显示（顶部 + 快捷菜单覆盖全部平台新增）
+      if (pAccounts.length === 0) return "";
       const groupKey = `provider:${p.id}`;
       const collapsed = !q && desktopCollapsedGroups.has(groupKey);
       const isSelectedProv = p.id === provider.id;
@@ -3650,7 +3808,7 @@ function renderDesktopContactsTab(
                                   <div class="wx-contact-name-row">
                                     <span class="wx-contact-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
                                   </div>
-                                  <div class="wx-contact-sub ${presence.state === "limited" ? "limited" : isAlertSub ? "warn" : ""}">${escapeHtml(subParts.join(" · ") || t("点击打开会话"))}</div>
+                                  <div class="wx-contact-sub ${presence.state === "limited" ? "limited" : isAlertSub ? "warn" : ""}">${escapeHtml(subParts.join(" · ") || buildInviteExtraPreview(acc, quotaState) || t("点击打开会话"))}</div>
                                   ${renderSidebarQuotaStrip(acc, sidebarQuota)}
                                 </div>
                                 <div class="wx-row-ops row-ops">
@@ -3683,7 +3841,7 @@ function renderDesktopContactsTab(
       (e.command || "").toLowerCase().includes(q)
   );
   const extCollapsed = !q && desktopCollapsedGroups.has("ext:all");
-  const extSectionHtml = `
+  const extSectionHtml = (state.externalAgents ?? []).length === 0 ? "" : `
     <div class="wx-contact-section">
       <div class="wx-group-head" data-toggle-desktop-group="ext:all">
         <span class="wx-chevron">${extCollapsed ? ICON_CHEVRON_RIGHT : ICON_CHEVRON_DOWN}</span>
@@ -4942,6 +5100,32 @@ function formatShortExtraText(
     return `${prefix} ${pctPart}`;
   }
   return detail.extraLabel ? tBackend(detail.extraLabel) : t("额外额度");
+}
+
+// 首页账号行副标题：邀请码 + 额外额度（旧版卡片呈现）。
+// Muse 才有邀请码段；非 Muse 只显额度段；都没有返回 null 走原兜底文案。
+function buildInviteExtraPreview(
+  acc: AccountRecord,
+  quotaState: { extraDepleted: boolean }
+): string | null {
+  const parts: string[] = [];
+  if (acc.providerId === "muse") {
+    const inviteCode = (acc.inviteCode ?? "").trim();
+    const inviteRemaining =
+      typeof acc.inviteRemaining === "number" ? acc.inviteRemaining : null;
+    if (inviteRemaining === 0) {
+      parts.push(t("邀请已满"));
+    } else if (inviteCode) {
+      parts.push(t("邀请码 {0} · 剩余 {1} 次", inviteCode, inviteRemaining ?? "—"));
+    } else {
+      parts.push(t("邀请码 —"));
+    }
+  }
+  if (acc.quotaDetail) {
+    const extraText = formatShortExtraText(acc.quotaDetail, quotaState.extraDepleted);
+    if (extraText) parts.push(extraText);
+  }
+  return parts.length > 0 ? parts.join(" · ") : null;
 }
 
 type CookieExpiryTone = "normal" | "warn" | "critical" | "expired" | "session";
@@ -8920,7 +9104,9 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
     } else if (!sidebarQuota && acc.quotaText) {
       preview = tBackend(acc.quotaText);
     } else if (sidebarQuota) {
-      preview = lightweight ? t("点击开始对话") : t("点击打开会话");
+      preview =
+        buildInviteExtraPreview(acc, quotaState) ??
+        (lightweight ? t("点击开始对话") : t("点击打开会话"));
     }
 
     const timeText = lastMsg ? formatShortTime(lastMsg.createdAtMs) : "";
@@ -9178,6 +9364,8 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
           )
         : allProviderAccs;
       if (query && filteredAccs.length === 0) return "";
+      // 没账号的平台分组整段不显示（顶部 + 快捷菜单覆盖全部平台新增）
+      if (allProviderAccs.length === 0) return "";
       const collapsed = !forceExpand && mobileCollapsedGroups.has(groupKey);
       const authedCount = allProviderAccs.filter((a) => a.authState === "authenticated").length;
       const countText =
@@ -9239,7 +9427,7 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
     : extAgents;
   const extCollapsed = !forceExpand && mobileCollapsedGroups.has("external");
   const extSectionHtml =
-    query && filteredExts.length === 0
+    (query && filteredExts.length === 0) || extAgents.length === 0
       ? ""
       : `
         <div class="qq-section">
@@ -9444,6 +9632,15 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
               <span class="me-cell-label">${tHtml("外观主题")}</span>
             </span>
             <span class="me-cell-val">${themeLabel(themeMode)}</span>
+            <span class="me-cell-arrow">›</span>
+          </button>
+          <button id="newyear-skin-btn" class="me-cell" type="button">
+            <span class="me-cell-icon"><span class="ny-rail-lantern" aria-hidden="true">福</span></span>
+            <span class="me-cell-main">
+              <span class="me-cell-label">${tHtml("新年皮肤")}</span>
+              <span class="me-cell-sub">${tHtml("2027 羊年 · 中国红鎏金 · 灯笼花瓣烟花")}</span>
+            </span>
+            <span class="me-cell-val">${newYearSkinOn ? tHtml("开") : tHtml("关")}</span>
             <span class="me-cell-arrow">›</span>
           </button>
           <button id="check-update-btn" class="me-cell" type="button">
@@ -12033,7 +12230,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                 class="group-chat-input"
                 rows="1"
                 maxlength="4000"
-                placeholder="${isMobilePlatform(state.platform) ? t("输入消息，@ 点名…") : t("输入消息，输入 @ 可点名成员，输入 / 可调出提示词模板（Enter 发送，Shift+Enter 换行）")}"
+                placeholder="${isMobilePlatform(state.platform) ? t("输入消息，@点名…") : t("输入消息，输入 @ 可点名成员，输入 / 可调出提示词模板（Enter 发送，Shift+Enter 换行）")}"
               >${escapeHtml(draftVal)}</textarea>
             </div>
             <button id="group-send-btn" class="btn primary group-send-btn" type="button" ${groupSending ? "disabled" : ""}>${groupSending ? t("发送中…") : t("发送")}</button>
@@ -14713,6 +14910,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document.querySelector("#theme-toggle-btn")?.addEventListener("click", () => {
     cycleThemeMode();
+  });
+
+  document.querySelector("#newyear-skin-btn")?.addEventListener("click", () => {
+    toggleNewYearSkin();
   });
 
   const openSettingsModal = async (initialTab: SettingsTab = "general") => {

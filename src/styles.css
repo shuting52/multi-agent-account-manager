@@ -12185,3 +12185,337 @@ body.wx-col-resizing * {
   width: 110px;
   flex-shrink: 0;
 }
+
+/* ===== 0.7.2 群聊底部精简（移动端三层压到约 2/3，功能不减） ===== */
+.mobile-shell.wx-mobile .group-composer {
+  padding: 5px 8px max(env(safe-area-inset-bottom, 0px), 8px);
+  gap: 3px;
+}
+.mobile-shell.wx-mobile .group-workflow-bar {
+  gap: 4px;
+  padding: 0;
+}
+.mobile-shell.wx-mobile .workflow-label {
+  display: none;
+}
+.mobile-shell.wx-mobile .workflow-mode-group,
+.mobile-shell.wx-mobile .workflow-hops-group {
+  gap: 3px;
+}
+.mobile-shell.wx-mobile .workflow-mode-btn,
+.mobile-shell.wx-mobile .workflow-hop-btn {
+  height: 23px;
+  padding: 0 8px;
+  font-size: 11px;
+  line-height: 1;
+}
+.mobile-shell.wx-mobile .group-target-chips.grouped {
+  gap: 4px;
+}
+.mobile-shell.wx-mobile .target-category-group {
+  gap: 3px;
+  padding: 0;
+  background: transparent;
+  border: none;
+}
+.mobile-shell.wx-mobile .target-category-items {
+  gap: 3px;
+}
+.mobile-shell.wx-mobile .target-category-badge {
+  min-width: 21px;
+  height: 21px;
+  padding: 0 2px;
+}
+.mobile-shell.wx-mobile .group-target-chip {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11px;
+  max-width: 128px;
+}
+.mobile-shell.wx-mobile .group-input-row {
+  gap: 5px;
+  align-items: center;
+}
+.mobile-shell.wx-mobile .direct-attach-btn {
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+}
+.mobile-shell.wx-mobile .composer-input-box {
+  min-height: 32px;
+  border-radius: 16px;
+}
+.mobile-shell.wx-mobile .composer-input-box .group-chat-input {
+  min-height: 30px;
+  max-height: 96px;
+  line-height: 18px;
+  padding: 6px 10px;
+  font-size: 14px;
+}
+.mobile-shell.wx-mobile .group-send-btn {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 16px;
+  font-size: 13px;
+}
+
+/* ===== 0.7.2 首页副标题（邀请码+额外额度）一行放不下走两行小字 ===== */
+.wx-mobile .wx-mob-chat-row .wx-chat-preview {
+  font-size: 12.5px;
+  line-height: 1.35;
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* ===== 0.7.2 动态新年皮肤（2027 羊年 · 中国红+鎏金，默认开，我页/桌面栏可关） ===== */
+:root[data-skin="newyear"] {
+  --primary: #c8102e;
+  --primary-hover: #a50d26;
+  --primary-soft: rgba(200, 16, 46, 0.1);
+  --accent: #c8102e;
+  --rail-bg: #fdf3e3;
+  --rail-hover: #fbe8cf;
+  --rail-active: #f9dcb8;
+  --list-bg: #fffaf2;
+  --stage-bg: #fdf1de;
+  --card-hover: #fdf3e2;
+  --card-active: #fdeeda;
+  --card-active-border: #e8b45a;
+  --border: #f0ddba;
+  --border-strong: #e3c48c;
+}
+:root[data-skin="newyear"][data-theme="dark"] {
+  --primary: #e63950;
+  --primary-hover: #c8102e;
+  --primary-soft: rgba(230, 57, 80, 0.22);
+  --accent: #e63950;
+  --rail-bg: #2a1214;
+  --rail-hover: #3a1a1d;
+  --rail-active: #4a2023;
+  --list-bg: #2e1518;
+  --stage-bg: #241013;
+  --card-hover: #3a1a1d;
+  --card-active: #46201f;
+  --card-active-border: #b8862f;
+  --border: #4a2a26;
+  --border-strong: #6b4034;
+}
+:root[data-skin="newyear"] .desktop-shell.wx-desktop {
+  --wx-rail-bg: #f7e3c2;
+  --wx-rail-hover: rgba(200, 16, 46, 0.08);
+  --wx-rail-active: #c8102e;
+  --wx-rail-divider: #ecd3a8;
+  --wx-list-bg: #fff6e8;
+  --wx-list-hover: #fdeeda;
+  --wx-list-active: #f9e2c0;
+  --wx-stage-bg: #fdf1de;
+  --wx-header-bg: #fbeed6;
+  --wx-drawer-bg: #fff6e8;
+  --wx-composer-bg: #fbeed6;
+  --wx-card-bg: #fffaf2;
+  --wx-input-bg: #f7e8cf;
+  --wx-border: #ecd3a8;
+  --wx-bubble-user: #f6c453;
+  --wx-bubble-user-text: #5b2100;
+  --wx-bubble-ai: #fffdf8;
+  --wx-accent: #c8102e;
+  --wx-accent-hover: #a50d26;
+}
+:root[data-skin="newyear"][data-theme="dark"] .desktop-shell.wx-desktop {
+  --wx-rail-bg: #2a1214;
+  --wx-rail-active: #e63950;
+  --wx-rail-divider: rgba(244, 194, 108, 0.18);
+  --wx-list-bg: #2e1518;
+  --wx-list-hover: #3a1a1d;
+  --wx-list-active: #46201f;
+  --wx-stage-bg: #241013;
+  --wx-header-bg: #2e1518;
+  --wx-drawer-bg: #2e1518;
+  --wx-composer-bg: #2a1214;
+  --wx-card-bg: #36201f;
+  --wx-input-bg: #3d2320;
+  --wx-border: rgba(244, 194, 108, 0.2);
+  --wx-bubble-user: #8a5a13;
+  --wx-bubble-user-text: #fff3d6;
+  --wx-bubble-ai: #36201f;
+  --wx-accent: #e63950;
+  --wx-accent-hover: #c8102e;
+}
+:root[data-skin="newyear"] .wx-mobile {
+  --wx-mob-bg: #fdf1de;
+  --wx-mob-bar: #c8102e;
+  --wx-mob-surface: #fffaf2;
+  --wx-mob-hover: #fdeeda;
+  --wx-mob-active: #f9e2c0;
+  --wx-mob-divider: #f0ddba;
+  --wx-mob-search-bg: #fffaf2;
+  --wx-mob-accent: #c8102e;
+  --wx-mob-bubble-user: #f6c453;
+  --wx-mob-bubble-user-text: #5b2100;
+  --wx-mob-bubble-ai: #fffdf8;
+  --wx-mob-composer-bg: #fbeed6;
+}
+:root[data-skin="newyear"][data-theme="dark"] .wx-mobile {
+  --wx-mob-bg: #241013;
+  --wx-mob-bar: #7a0c1e;
+  --wx-mob-surface: #2e1518;
+  --wx-mob-hover: #3a1a1d;
+  --wx-mob-active: #46201f;
+  --wx-mob-divider: rgba(244, 194, 108, 0.18);
+  --wx-mob-search-bg: #36201f;
+  --wx-mob-accent: #e63950;
+  --wx-mob-bubble-user: #8a5a13;
+  --wx-mob-bubble-user-text: #fff3d6;
+  --wx-mob-bubble-ai: #36201f;
+  --wx-mob-composer-bg: #2a1214;
+}
+/* 移动端顶栏：中国红渐变 + 鎏金底边，红底白字 */
+:root[data-skin="newyear"] .wx-mobile .wx-mob-header {
+  background: linear-gradient(120deg, #a50d26 0%, #c8102e 55%, #d92b3a 100%);
+  border-bottom: 2px solid #f4c26c;
+}
+:root[data-skin="newyear"] .wx-mobile .wx-mob-header .mobile-im-title {
+  color: #fff8ec;
+}
+:root[data-skin="newyear"] .wx-mobile .wx-mob-header .mobile-plus-btn {
+  color: #ffe9bd;
+}
+:root[data-skin="newyear"] .wx-mobile .wx-mob-chat-header,
+:root[data-skin="newyear"] .wx-mobile .wx-mob-group-header {
+  background: linear-gradient(120deg, #a50d26 0%, #c8102e 55%, #d92b3a 100%);
+  border-bottom: 2px solid #f4c26c;
+  color: #fff8ec;
+}
+:root[data-skin="newyear"] .wx-mobile .wx-mob-group-title {
+  color: #fff8ec;
+}
+/* 筛选 pill / 模式 chips / 发送按钮：选中红底金边 */
+:root[data-skin="newyear"] .wx-chat-filter-bar.is-mobile {
+  background: var(--wx-mob-bg);
+}
+:root[data-skin="newyear"] .wx-chat-filter-bar.is-mobile .wx-chat-filter-pill.active {
+  background: #f4c26c;
+  color: #7a0c1e;
+  font-weight: 700;
+}
+:root[data-skin="newyear"] .workflow-mode-btn.active,
+:root[data-skin="newyear"] .workflow-hop-btn.active,
+:root[data-skin="newyear"] .group-target-chip.active {
+  background: #c8102e;
+  border-color: #f4c26c;
+  color: #fff8ec;
+  font-weight: 650;
+}
+:root[data-skin="newyear"] .wx-mobile .group-send-btn.primary,
+:root[data-skin="newyear"] .wx-mobile .btn.primary {
+  background: linear-gradient(120deg, #a50d26, #d92b3a);
+  border-color: #f4c26c;
+  color: #fff8ec;
+}
+:root[data-skin="newyear"] .wx-mobile .mobile-bottom-nav {
+  background: linear-gradient(180deg, #fff6e8, #fbe8cf);
+  border-top: 1px solid #e8b45a;
+}
+:root[data-skin="newyear"][data-theme="dark"] .wx-mobile .mobile-bottom-nav {
+  background: linear-gradient(180deg, #2e1518, #241013);
+}
+:root[data-skin="newyear"] .wx-mobile .mobile-nav-item.active {
+  color: #c8102e;
+}
+:root[data-skin="newyear"] .wx-mobile .qq-section,
+:root[data-skin="newyear"] .wx-mobile .me-section {
+  border-color: #e8b45a;
+}
+:root[data-skin="newyear"] .wx-mobile .me-profile-card {
+  background: linear-gradient(120deg, #a50d26 0%, #c8102e 55%, #d92b3a 100%);
+  color: #fff8ec;
+}
+:root[data-skin="newyear"] .wx-mobile .me-profile-sub {
+  color: #ffe9bd;
+}
+/* 特效层：灯笼 + 花瓣/烟花 canvas，永不挡操作 */
+#newyear-fx {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+  overflow: hidden;
+}
+#newyear-fx .ny-canvas {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.ny-lantern {
+  position: absolute;
+  top: 0;
+  width: 30px;
+  height: 38px;
+  border-radius: 50% / 46%;
+  background: radial-gradient(ellipse at 50% 38%, #e63950 0%, #c8102e 55%, #8f0a20 100%);
+  border: 1.5px solid #f4c26c;
+  box-shadow: 0 3px 10px rgba(165, 13, 38, 0.4), inset 0 0 8px rgba(244, 194, 108, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform-origin: 50% -14px;
+  animation: ny-lantern-sway 3.6s ease-in-out infinite alternate;
+  pointer-events: none;
+}
+.ny-lantern::before {
+  content: "";
+  position: absolute;
+  top: -14px;
+  left: 50%;
+  width: 1.5px;
+  height: 14px;
+  background: #b8862f;
+}
+.ny-lantern::after {
+  content: "";
+  position: absolute;
+  bottom: -9px;
+  left: 50%;
+  width: 2px;
+  height: 9px;
+  background: repeating-linear-gradient(180deg, #f4c26c 0 2px, transparent 2px 4px);
+  transform: translateX(-50%);
+}
+.ny-lantern span {
+  color: #ffe9bd;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+}
+.ny-lantern-left {
+  left: 21%;
+}
+.ny-lantern-right {
+  right: 21%;
+  animation-delay: -1.8s;
+}
+@keyframes ny-lantern-sway {
+  from {
+    transform: rotate(-4deg);
+  }
+  to {
+    transform: rotate(4deg);
+  }
+}
+.ny-rail-lantern {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 38%, #e63950, #a50d26);
+  border: 1px solid #f4c26c;
+  color: #ffe9bd;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
