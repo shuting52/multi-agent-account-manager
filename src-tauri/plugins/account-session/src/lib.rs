@@ -345,52 +345,6 @@ pub async fn eval_group_member_js(
 }
 
 #[cfg(mobile)]
-pub async fn update_account_title(
-  app: &AppHandle,
-  switch_seq: u64,
-  title: &str,
-) -> Result<(), String> {
-  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
-  bridge
-    .0
-    .run_mobile_plugin_async::<serde_json::Value>(
-      "updateAccountTitle",
-      serde_json::json!({ "switchSeq": switch_seq, "title": title }),
-    )
-    .await
-    .map(|_| ())
-    .map_err(|e| e.to_string())
-}
-
-#[cfg(mobile)]
-pub async fn close_active_session(app: &AppHandle, switch_seq: u64) -> Result<(), String> {
-  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
-  bridge
-    .0
-    .run_mobile_plugin_async::<serde_json::Value>(
-      "closeActiveSession",
-      serde_json::json!({ "switchSeq": switch_seq }),
-    )
-    .await
-    .map(|_| ())
-    .map_err(|e| e.to_string())
-}
-
-#[cfg(mobile)]
-pub async fn delete_profile(app: &AppHandle, uuid: &str) -> Result<(), String> {
-  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
-  bridge
-    .0
-    .run_mobile_plugin_async::<serde_json::Value>(
-      "deleteProfile",
-      serde_json::json!({ "uuid": uuid }),
-    )
-    .await
-    .map(|_| ())
-    .map_err(|e| e.to_string())
-}
-
-#[cfg(mobile)]
 pub async fn copy_profile_cookie(
   app: &AppHandle,
   uuid: &str,
